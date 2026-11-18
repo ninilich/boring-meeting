@@ -20,7 +20,20 @@ final class TranscriptionManager: ObservableObject {
     @Published private(set) var batchTotal: Int = 0
     @Published private(set) var batchCompleted: Int = 0
 
-    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private struct Run {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
+    enum RunApplyDecision: Equatable {
+        case apply
+        case ignoreStale
+    }
+
+    /// One entry per meeting with a registered run. The token makes stale tasks inert.
+    private var runs: [UUID: Run] = [:] {
+        didSet { objectWillChange.send() }
+    }
     private var batchTask: Task<Void, Never>?
     private var sleepAssertions: [UUID: NSObjectProtocol] = [:]
     private var cachedWhisperModelID: String?
@@ -55,7 +68,53 @@ final class TranscriptionManager: ObservableObject {
     }
 
     func isRunning(for meetingID: UUID) -> Bool {
-        tasks[meetingID] != nil
+        runs[meetingID] != nil
+    }
+
+    func isCurrentRun(_ token: UUID, for meetingID: UUID) -> Bool {
+        runs[meetingID]?.id == token
+    }
+
+    /// `.apply` only if the run is still the registered one and the meeting is still in progress.
+    static func decideApply(isCurrentRun: Bool, meetingStatus: TranscriptionStatus) -> RunApplyDecision {
+        isCurrentRun && meetingStatus == .inProgress ? .apply : .ignoreStale
+    }
+
+    /// True if the run is still current and the meeting is still in progress.
+    private func shouldApply(token: UUID, meeting: Meeting, meetingID: UUID) -> Bool {
+        Self.decideApply(isCurrentRun: isCurrentRun(token, for: meetingID), meetingStatus: meeting.status) == .apply
+    }
+
+    /// True if the machine slept during the run (wall clock advanced noticeably more than awake time).
+    static func runSpannedSleep(wallElapsed: TimeInterval, awakeElapsed: TimeInterval, tolerance: TimeInterval = 10) -> Bool {
+        wallElapsed - awakeElapsed > tolerance
+    }
+
+    /// Ends bookkeeping for a run. Returns false if the token is stale (nothing is touched then).
+    @discardableResult
+    func finishRun(token: UUID, meetingID: UUID) -> Bool {
+        guard isCurrentRun(token, for: meetingID) else { return false }
+        runs[meetingID] = nil
+        if let activity = sleepAssertions.removeValue(forKey: meetingID) {
+            ProcessInfo.processInfo.endActivity(activity)
+        }
+        if AppSettings.shared.unloadModelAfterTranscription {
+            clearCachedWhisper()
+        }
+        return true
+    }
+
+    /// Cancels and forgets the run registered for the meeting, ends its sleep assertion and resets progress.
+    func abandonRun(for meetingID: UUID, dropWhisperCache: Bool) {
+        runs[meetingID]?.task.cancel()
+        runs[meetingID] = nil
+        if let activity = sleepAssertions.removeValue(forKey: meetingID) {
+            ProcessInfo.processInfo.endActivity(activity)
+        }
+        progressByMeetingID[meetingID] = 0
+        if dropWhisperCache {
+            clearCachedWhisper()
+        }
     }
 
     func startTranscription(for meeting: Meeting, modelID: String, audioURL: URL? = nil) throws {
@@ -100,22 +159,17 @@ final class TranscriptionManager: ObservableObject {
             reason: "Transcribing audio"
         )
 
+        let token = UUID()
+        let startDate = Date()
+        let startUptime = ProcessInfo.processInfo.systemUptime
+
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            defer {
-                self.tasks[meetingID] = nil
-                if let activity = self.sleepAssertions.removeValue(forKey: meetingID) {
-                    ProcessInfo.processInfo.endActivity(activity)
-                }
-                if AppSettings.shared.unloadModelAfterTranscription {
-                    self.clearCachedWhisper()
-                }
-            }
-
-            let transcriptionStartDate = Date()
+            defer { self.finishRun(token: token, meetingID: meetingID) }
 
             guard let audioPath else {
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 meeting.status = .failed
                 meeting.transcriptionError = StartError.noAudioFile.localizedDescription
                 self.progressByMeetingID[meetingID] = 0
@@ -138,7 +192,7 @@ final class TranscriptionManager: ObservableObject {
                     decodeOptions: decodeOptions,
                     callback: { progress in
                         Task { @MainActor [weak self] in
-                            guard let self else { return }
+                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
                             let current = self.progressByMeetingID[meetingID] ?? 0
                             let windowBasedProgress = Double(progress.windowId + 1) / Double(estimatedWindows)
                             self.progressByMeetingID[meetingID] = min(0.99, max(current, windowBasedProgress))
@@ -147,17 +201,21 @@ final class TranscriptionManager: ObservableObject {
                     }
                 )
 
-                let transcriptionDuration = Date().timeIntervalSince(transcriptionStartDate)
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
+                let timing = Self.completionTiming(startDate: startDate, startUptime: startUptime)
+                let transcriptionDuration = timing.duration
                 meeting.transcript = self.mergeTranscriptionText(results)
                 meeting.status = .completed
                 meeting.transcriptionError = nil
                 meeting.isTranscribed = true
                 meeting.transcriptionDuration = transcriptionDuration
-                AppSettings.shared.updateSpeedFactor(
-                    modelID: modelID,
-                    audioDuration: estimatedDurationSeconds,
-                    transcriptionDuration: transcriptionDuration
-                )
+                if !timing.spannedSleep {
+                    AppSettings.shared.updateSpeedFactor(
+                        modelID: modelID,
+                        audioDuration: estimatedDurationSeconds,
+                        transcriptionDuration: transcriptionDuration
+                    )
+                }
                 self.progressByMeetingID[meetingID] = 1.0
 
                 do {
@@ -170,12 +228,14 @@ final class TranscriptionManager: ObservableObject {
                     self.saveContext("save after failed transcript save")
                 }
             } catch is CancellationError {
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 meeting.status = .notStarted
                 meeting.transcriptionError = nil
                 meeting.isTranscribed = false
                 self.progressByMeetingID[meetingID] = 0
                 self.saveContext("cancellation")
             } catch {
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 meeting.status = .failed
                 meeting.transcriptionError = "Transcription failed: \(error.localizedDescription)"
                 meeting.isTranscribed = false
@@ -184,18 +244,37 @@ final class TranscriptionManager: ObservableObject {
             }
         }
 
-        tasks[meeting.id] = task
+        runs[meetingID] = Run(id: token, task: task)
+    }
+
+    private static func completionTiming(startDate: Date, startUptime: TimeInterval) -> (duration: TimeInterval, spannedSleep: Bool) {
+        let wall = Date().timeIntervalSince(startDate)
+        let awake = ProcessInfo.processInfo.systemUptime - startUptime
+        let spanned = runSpannedSleep(wallElapsed: wall, awakeElapsed: awake)
+        return (spanned ? awake : wall, spanned)
     }
 
     func recoverSleepInterruptedTranscriptions() {
         let descriptor = FetchDescriptor<Meeting>(
             predicate: #Predicate { $0.transcriptionStatus == "in_progress" }
         )
-        guard let meetings = try? modelContainer.mainContext.fetch(descriptor),
-              !meetings.isEmpty else { return }
+        let meetings = (try? modelContainer.mainContext.fetch(descriptor)) ?? []
+        let interruptedIDs = Set(meetings.map(\.id))
+        let orphanIDs = runs.keys.filter { !interruptedIDs.contains($0) }
+
+        guard !meetings.isEmpty || !orphanIDs.isEmpty else { return }
+
+        // Stop the whole batch first so its loop cannot start the next item.
+        cancelBatch()
+
         for meeting in meetings {
+            abandonRun(for: meeting.id, dropWhisperCache: true)
             meeting.status = .failed
             meeting.transcriptionError = "Transcription was interrupted because the Mac went to sleep. Please try again."
+            meeting.isTranscribed = false
+        }
+        for id in orphanIDs {
+            abandonRun(for: id, dropWhisperCache: true)
         }
         saveContext("sleep recovery")
     }
@@ -228,7 +307,13 @@ final class TranscriptionManager: ObservableObject {
     }
 
     func cancelTranscription(for meeting: Meeting) {
-        tasks[meeting.id]?.cancel()
+        let meetingID = meeting.id
+        guard runs[meetingID] != nil else { return }
+        abandonRun(for: meetingID, dropWhisperCache: false)
+        meeting.status = .notStarted
+        meeting.transcriptionError = nil
+        meeting.isTranscribed = false
+        saveContext("cancel transcription")
     }
 
     func enqueueTranscriptions(for meetings: [Meeting], modelID: String) {
@@ -241,7 +326,7 @@ final class TranscriptionManager: ObservableObject {
         batchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             // Wait for any in-flight single transcription to finish so we don't load two WhisperKit instances simultaneously.
-            while !self.tasks.isEmpty && !Task.isCancelled {
+            while !self.runs.isEmpty && !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             for meeting in eligible {
@@ -277,7 +362,7 @@ final class TranscriptionManager: ObservableObject {
 
     func cancelBatch() {
         if let currentID = batchQueue.first {
-            tasks[currentID]?.cancel()
+            runs[currentID]?.task.cancel()
         }
         batchTask?.cancel()
         batchTask = nil
@@ -514,20 +599,15 @@ final class TranscriptionManager: ObservableObject {
             reason: "Transcribing audio"
         )
 
+        let token = UUID()
+        let startDate = Date()
+        let startUptime = ProcessInfo.processInfo.systemUptime
+
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            defer {
-                self.tasks[meetingID] = nil
-                if let activity = self.sleepAssertions.removeValue(forKey: meetingID) {
-                    ProcessInfo.processInfo.endActivity(activity)
-                }
-                if AppSettings.shared.unloadModelAfterTranscription {
-                    self.clearCachedWhisper()
-                }
-            }
+            defer { self.finishRun(token: token, meetingID: meetingID) }
 
-            let transcriptionStartDate = Date()
             let appSettings = AppSettings.shared
 
             do {
@@ -546,7 +626,7 @@ final class TranscriptionManager: ObservableObject {
                     decodeOptions: decodeOptions,
                     callback: { progress in
                         Task { @MainActor [weak self] in
-                            guard let self else { return }
+                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
                             let current = self.progressByMeetingID[meetingID] ?? 0
                             let p = Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
                             self.progressByMeetingID[meetingID] = min(0.49, max(current, p))
@@ -561,7 +641,7 @@ final class TranscriptionManager: ObservableObject {
                     decodeOptions: decodeOptions,
                     callback: { progress in
                         Task { @MainActor [weak self] in
-                            guard let self else { return }
+                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
                             let current = self.progressByMeetingID[meetingID] ?? 0
                             let p = 0.5 + Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
                             self.progressByMeetingID[meetingID] = min(0.99, max(current, p))
@@ -570,23 +650,27 @@ final class TranscriptionManager: ObservableObject {
                     }
                 )
 
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 let micSegments = self.makeSegments(from: micResults, source: .microphone)
                 let sysSegments = self.makeSegments(from: systemResults, source: .system)
                 let merged = (micSegments + sysSegments).sorted { $0.startTime < $1.startTime }
                 let grouped = self.groupSegments(merged)
 
-                let transcriptionDuration = Date().timeIntervalSince(transcriptionStartDate)
+                let timing = Self.completionTiming(startDate: startDate, startUptime: startUptime)
+                let transcriptionDuration = timing.duration
                 meeting.transcriptSegmentsJSON = try? JSONEncoder().encode(grouped)
                 meeting.transcript = self.formattedTranscript(from: grouped, settings: appSettings)
                 meeting.status = .completed
                 meeting.transcriptionError = nil
                 meeting.isTranscribed = true
                 meeting.transcriptionDuration = transcriptionDuration
-                AppSettings.shared.updateSpeedFactor(
-                    modelID: modelID,
-                    audioDuration: estimatedDurationSeconds,
-                    transcriptionDuration: transcriptionDuration
-                )
+                if !timing.spannedSleep {
+                    AppSettings.shared.updateSpeedFactor(
+                        modelID: modelID,
+                        audioDuration: estimatedDurationSeconds,
+                        transcriptionDuration: transcriptionDuration
+                    )
+                }
                 self.progressByMeetingID[meetingID] = 1.0
 
                 do {
@@ -599,12 +683,14 @@ final class TranscriptionManager: ObservableObject {
                     self.saveContext("dual save after failed transcript save")
                 }
             } catch is CancellationError {
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 meeting.status = .notStarted
                 meeting.transcriptionError = nil
                 meeting.isTranscribed = false
                 self.progressByMeetingID[meetingID] = 0
                 self.saveContext("dual cancellation")
             } catch {
+                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 meeting.status = .failed
                 meeting.transcriptionError = "Dual-source transcription failed: \(error.localizedDescription)"
                 meeting.isTranscribed = false
@@ -613,7 +699,7 @@ final class TranscriptionManager: ObservableObject {
             }
         }
 
-        tasks[meeting.id] = task
+        runs[meetingID] = Run(id: token, task: task)
     }
 
     private func meetingLanguage(for meeting: Meeting, modelID: String) -> AppSettings.TranscriptionLanguage {

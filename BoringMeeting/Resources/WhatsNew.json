@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "1.0.0",
+      "title": "Stability improvements",
+      "highlights": [
+        "Fixed Retry staying disabled after a transcription was interrupted by your Mac going to sleep — you can now retry right after waking, without restarting the app"
+      ]
+    },
+    {
       "version": "0.6.0",
       "title": "Batch transcription and CLI bug fix",
       "highlights": [
