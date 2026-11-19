@@ -210,6 +210,83 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
                 alert.runModal()
             }
         }
+
+        sweepOrphanedRecordingFolders()
+    }
+
+    // MARK: - Orphan sweep
+
+    /// Names of the recording folders referenced by meetings. Nil if the fetch fails.
+    private func knownRecordingFolderNames() -> Set<String>? {
+        var descriptor = FetchDescriptor<Meeting>()
+        descriptor.propertiesToFetch = [\.audioFilePath]
+        guard let meetings = try? modelContainer.mainContext.fetch(descriptor) else { return nil }
+        return Set(meetings.flatMap { OrphanPolicy.knownFolderNames(fromAudioPath: $0.audioFilePath) })
+    }
+
+    /// Cheap per-folder check: true if any meeting's path mentions the folder (substring match, so conservative).
+    /// Returns true when the fetch fails.
+    private func isRecordingFolderReferenced(_ name: String) -> Bool {
+        var descriptor = FetchDescriptor<Meeting>(
+            predicate: #Predicate { $0.audioFilePath.contains(name) }
+        )
+        descriptor.fetchLimit = 1
+        descriptor.propertiesToFetch = [\.audioFilePath]
+        guard let found = try? modelContainer.mainContext.fetch(descriptor) else { return true }
+        return !found.isEmpty
+    }
+
+    /// Silently removes `recording_*` folders that no meeting references (audio to the Trash).
+    private func sweepOrphanedRecordingFolders() {
+        // After a database recovery every folder lacks a row: never delete anything then.
+        guard !storeWasRecovered, phase == .idle,
+              let known = knownRecordingFolderNames(),
+              let meetingCount = try? modelContainer.mainContext.fetchCount(FetchDescriptor<Meeting>()) else { return }
+
+        let root = AppSettings.recordingsRootURL
+        Task.detached(priority: .utility) { [weak self] in
+            let folders = RecordingsFolderScanner.scan(root: root)
+            if OrphanPolicy.shouldSkipSweep(meetingCount: meetingCount, folderCount: folders.count) {
+                print("[OrphanSweep] Skipped: no meetings in the store but \(folders.count) recording folder(s) on disk")
+                return
+            }
+            let plan = OrphanPolicy.plan(
+                folders: folders,
+                knownFolderNames: known,
+                now: Date()
+            )
+            let fm = FileManager.default
+            for item in plan {
+                // Re-check right before acting: no active recording, still unreferenced.
+                let allowed = await MainActor.run { [weak self] () -> Bool in
+                    guard let self, self.phase == .idle else { return false }
+                    return !self.isRecordingFolderReferenced(item.folder.name)
+                }
+                guard allowed else { continue }
+
+                switch item.action {
+                case .deleteOutright:
+                    do {
+                        try fm.removeItem(at: item.folder.url)
+                        print("[OrphanSweep] Deleted \(item.folder.name)")
+                    } catch {
+                        print("[OrphanSweep] Delete failed for \(item.folder.name): \(error)")
+                    }
+                case .moveToTrash:
+                    do {
+                        try fm.trashItem(at: item.folder.url, resultingItemURL: nil)
+                        print("[OrphanSweep] Moved \(item.folder.name) to Trash")
+                    } catch {
+                        print("[OrphanSweep] Trash failed for \(item.folder.name): \(error); deleting permanently")
+                        do {
+                            try fm.removeItem(at: item.folder.url)
+                        } catch {
+                            print("[OrphanSweep] Delete failed for \(item.folder.name): \(error)")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func configureSystemHelpMenuItem() {

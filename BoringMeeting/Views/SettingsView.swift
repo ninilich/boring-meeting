@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SwiftData
 
 enum SettingsTab: Hashable {
     case general
@@ -49,6 +50,8 @@ struct GeneralSettings: View {
     
     @ObservedObject var settings: AppSettings
     @EnvironmentObject private var appDelegate: AppDelegate
+    @State private var meetingCount: Int?
+    @State private var storageBytes: Int64?
     
     var body: some View {
         Form {
@@ -120,6 +123,19 @@ struct GeneralSettings: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                HStack {
+                    Text("Storage:")
+                    Text(storageText)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reveal in Finder") {
+                        if let root = try? AppSettings.ensureRecordingsRootExists() {
+                            NSWorkspace.shared.activateFileViewerSelecting([root])
+                        }
+                    }
+                }
+                .task { await refreshStorage() }
             } header: {
                 Label("General", systemImage: "gearshape")
                     .font(.headline)
@@ -147,6 +163,27 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    private var storageText: String {
+        guard let bytes = storageBytes, let count = meetingCount else { return "Calculating..." }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(count) \(count == 1 ? "recording" : "recordings"), \(size)"
+    }
+
+    private func refreshStorage() async {
+        meetingCount = try? appDelegate.modelContainer.mainContext.fetchCount(FetchDescriptor<Meeting>())
+        let root = AppSettings.recordingsRootURL
+        let inner = Task.detached(priority: .utility) {
+            RecordingsFolderScanner.totalBytes(root: root)
+        }
+        let bytes = await withTaskCancellationHandler {
+            await inner.value
+        } onCancel: {
+            inner.cancel()
+        }
+        guard !Task.isCancelled else { return }
+        storageBytes = bytes
     }
 }
 
