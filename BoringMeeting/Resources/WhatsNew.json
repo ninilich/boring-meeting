@@ -12,7 +12,8 @@
         "If microphone and system audio cannot be combined, the microphone track is now saved instead of losing the recording",
         "Transcription no longer starts during a recording; queued transcriptions continue automatically afterwards, and you get a warning (which can be turned off in Settings) when you start recording while one is running",
         "Leftover recording folders from interrupted sessions are now cleaned up automatically (audio goes to the Trash)",
-        "Storage used by your recordings is now shown in Settings, with Reveal in Finder"
+        "Storage used by your recordings is now shown in Settings, with Reveal in Finder",
+        "Recording names are now cleaned up consistently, including names set from the command line"
       ]
     },
     {

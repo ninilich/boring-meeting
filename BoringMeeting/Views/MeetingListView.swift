@@ -49,10 +49,11 @@ struct MeetingListView: View {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) { }
             Button("Rename") {
-                if let meeting = meetingToRename, !newName.isEmpty {
-                    renameMeeting(meeting, to: newName)
+                if let meeting = meetingToRename, let title = MeetingTitle.normalized(newName) {
+                    renameMeeting(meeting, to: title)
                 }
             }
+            .disabled(MeetingTitle.normalized(newName) == nil)
             .keyboardShortcut(.defaultAction)
         } message: {
             Text("Enter a new name for this recording")
@@ -662,6 +663,7 @@ struct MeetingListView: View {
     }
 
     private func renameMeeting(_ meeting: Meeting, to newName: String) {
+        guard meeting.title != newName else { return }
         meeting.title = newName
         saveContext()
     }
