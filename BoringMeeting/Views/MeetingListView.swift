@@ -21,12 +21,20 @@ struct MeetingListView: View {
     @EnvironmentObject private var modelManager: AIModelManager
     @State private var batchModelID = AppSettings.shared.defaultTranscriptionModelID
     @Environment(\.requestReview) private var requestReview
+    @State private var searchText = ""
+    /// Debounced, normalized query actually applied to the list (nil = no filter).
+    @State private var appliedQuery: String?
+    /// IDs matching `appliedQuery`; nil when no filter is active.
+    @State private var matchingIDs: Set<UUID>?
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         NavigationSplitView {
             // Sidebar - List of recordings
             sidebarContent
                 .navigationSplitViewColumnWidth(min: 280, ideal: 280)
+                .searchable(text: $searchText, placement: .sidebar, prompt: "Search recordings")
+                .searchFocused($isSearchFocused)
         } detail: {
             // Detail view - Selected recording
             if selectedMeetingIDs.count > 1 {
@@ -70,12 +78,12 @@ struct MeetingListView: View {
             requestDelete(ids: selectedMeetingIDs)
         }
         .onKeyPress(.escape, phases: .down) { _ in
-            guard !selectedMeetingIDs.isEmpty else { return .ignored }
+            guard !isSearchFocused, !selectedMeetingIDs.isEmpty else { return .ignored }
             selectedMeetingIDs = []
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "\r\u{0003}"), phases: .down) { _ in
-            guard let meeting = selectedMeeting else { return .ignored }
+            guard !isSearchFocused, let meeting = selectedMeeting else { return .ignored }
             meetingToRename = meeting
             newName = meeting.title
             showRenameAlert = true
@@ -83,6 +91,21 @@ struct MeetingListView: View {
         }
         .onChange(of: meetings.map(\.id)) { _, currentIDs in
             selectedMeetingIDs = selectedMeetingIDs.intersection(Set(currentIDs))
+        }
+        .task(id: searchText) {
+            let query = MeetingListFilter.normalizedQuery(searchText)
+            if query != nil {
+                try? await Task.sleep(for: .milliseconds(200))
+                if Task.isCancelled { return }
+            }
+            appliedQuery = query
+        }
+        .onChange(of: appliedQuery) { recomputeMatches() }
+        .onChange(of: searchSignature) { recomputeMatches() }
+        .onChange(of: visibleMeetings.map(\.id)) { _, ids in
+            selectedMeetingIDs = MeetingListFilter.prunedSelection(
+                selection: selectedMeetingIDs, visibleIDs: Set(ids)
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .requestAppReview)) { _ in
             requestReview()
@@ -134,30 +157,38 @@ struct MeetingListView: View {
 
     private var meetingsList: some View {
         let queuedIDs = Set(transcriptionManager.batchQueue)
+        let visible = visibleMeetings
+        let visibleByID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = MeetingDayGrouping.group(visible.map { (id: $0.id, date: $0.date) }, calendar: .current, now: Date())
         return Group {
             if meetings.isEmpty {
                 emptyDetailView
+            } else if visible.isEmpty, let appliedQuery {
+                ContentUnavailableView.search(text: appliedQuery)
             } else {
                 ScrollViewReader { proxy in
                     List(selection: $selectedMeetingIDs) {
-                        ForEach(meetings) { meeting in
-                            MeetingRow(meeting: meeting, isQueued: queuedIDs.contains(meeting.id))
-                                .id(meeting.id)
-                                .tag(meeting.id)
-                                .contextMenu {
-                                    contextMenuButtons(for: meeting)
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        requestDelete(ids: [meeting.id])
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
+                        ForEach(groups, id: \.day) { group in
+                            daySeparator(for: group.day)
+                            ForEach(group.ids.compactMap { visibleByID[$0] }) { meeting in
+                                MeetingRow(meeting: meeting, isQueued: queuedIDs.contains(meeting.id))
+                                    .id(meeting.id)
+                                    .tag(meeting.id)
+                                    .contextMenu {
+                                        contextMenuButtons(for: meeting)
                                     }
-                                }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            requestDelete(ids: [meeting.id])
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                            }
                         }
                     }
                     .listStyle(.sidebar)
-                    .onChange(of: meetings.first?.id) { _, newTopID in
+                    .onChange(of: visible.first?.id) { _, newTopID in
                         guard let newTopID else { return }
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo(newTopID, anchor: .top)
@@ -662,10 +693,64 @@ struct MeetingListView: View {
         catch { print("⚠️ save failed: \(error.localizedDescription)") }
     }
 
+    // MARK: - Search and grouping
+
+    /// Cheap change detector for title/transcript edits (avoids hashing whole transcripts).
+    private var searchSignature: [SearchSignature] {
+        meetings.map {
+            SearchSignature(
+                id: $0.id,
+                title: $0.title,
+                transcriptCount: $0.transcript.utf8.count,
+                transcriptHead: String($0.transcript.prefix(32)),
+                transcriptTail: String($0.transcript.suffix(32))
+            )
+        }
+    }
+
+    private struct SearchSignature: Hashable {
+        let id: UUID
+        let title: String
+        let transcriptCount: Int
+        let transcriptHead: String
+        let transcriptTail: String
+    }
+
+    private var visibleMeetings: [Meeting] {
+        guard let matchingIDs else { return meetings }
+        return meetings.filter { matchingIDs.contains($0.id) }
+    }
+
+    private func recomputeMatches() {
+        guard let appliedQuery else {
+            matchingIDs = nil
+            return
+        }
+        matchingIDs = Set(MeetingListFilter.apply(meetings, query: appliedQuery).map(\.id))
+    }
+
+    private func daySeparator(for day: Date) -> some View {
+        HStack(spacing: 6) {
+            Text(MeetingDayGrouping.headerTitle(for: day, calendar: .current, now: Date()))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Rectangle()
+                .fill(Color.gray.opacity(0.3))
+                .frame(height: 1)
+        }
+        .padding(.top, 4)
+        .selectionDisabled()
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     private func renameMeeting(_ meeting: Meeting, to newName: String) {
         guard meeting.title != newName else { return }
         meeting.title = newName
         saveContext()
+        recomputeMatches()
     }
     
     private func deleteMeetings(withIDs ids: Set<UUID>) {
