@@ -14,7 +14,8 @@
         "Leftover recording folders from interrupted sessions are now cleaned up automatically (audio goes to the Trash)",
         "Storage used by your recordings is now shown in Settings, with Reveal in Finder",
         "Recording names are now cleaned up consistently, including names set from the command line",
-        "Search your recordings by title or transcript, and see them grouped by day in the list"
+        "Search your recordings by title or transcript, and see them grouped by day in the list",
+        "Better VoiceOver support, and the recording indicator no longer pulses when Reduce Motion is on"
       ]
     },
     {

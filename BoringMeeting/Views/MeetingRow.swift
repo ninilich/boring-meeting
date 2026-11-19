@@ -42,6 +42,16 @@ struct MeetingRow: View {
         )
         .animation(.easeInOut(duration: 0.15), value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            MeetingAccessibility.rowLabel(
+                title: meeting.title,
+                date: AppSettings.shared.formatDate(meeting.date),
+                duration: meeting.formattedDuration,
+                status: meeting.status,
+                isQueued: isQueued
+            )
+        )
     }
     
     @ViewBuilder

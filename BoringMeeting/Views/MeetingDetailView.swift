@@ -13,6 +13,7 @@ struct MeetingDetailView: View {
     @EnvironmentObject private var modelManager: AIModelManager
     @EnvironmentObject private var transcriptionManager: TranscriptionManager
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     @StateObject private var audioPlayer = AudioPlayerManager()
     @State private var selectedTranscriptionModelID = AppSettings.shared.defaultTranscriptionModelID
@@ -120,7 +121,8 @@ struct MeetingDetailView: View {
         HStack {
             Image(systemName: "record.circle.fill")
                 .foregroundStyle(.red)
-                .symbolEffect(.pulse, options: .repeating)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .accessibilityHidden(true)
             Text("Recording in progress...")
                 .fontWeight(.medium)
             Spacer()
@@ -128,6 +130,8 @@ struct MeetingDetailView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Recording in progress, \(appDelegate.recordingDuration.formattedTime())")
         .padding()
         .background(
             LinearGradient(

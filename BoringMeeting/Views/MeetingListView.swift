@@ -214,6 +214,8 @@ struct MeetingListView: View {
                         .fontWeight(.medium)
                 }
                 .foregroundStyle(.red)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Recording, \(formatDuration(appDelegate.recordingDuration))")
 
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -360,6 +362,13 @@ struct MeetingListView: View {
         .buttonStyle(.plain)
         .disabled(appDelegate.isFinalizingRecording)
         .opacity(appDelegate.isFinalizingRecording ? 0.9 : 1)
+        .accessibilityLabel(title)
+        .accessibilityValue(
+            MeetingAccessibility.recordingButtonValue(
+                phase: appDelegate.phase,
+                elapsed: formatDuration(appDelegate.recordingDuration)
+            )
+        )
     }
 
     private func permissionRow(title: String, granted: Bool) -> some View {
@@ -371,6 +380,7 @@ struct MeetingListView: View {
                 .fontWeight(.medium)
         }
         .font(.callout)
+        .accessibilityElement(children: .combine)
     }
     
     // MARK: - Empty States
