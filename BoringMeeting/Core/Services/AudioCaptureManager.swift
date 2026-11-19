@@ -61,7 +61,17 @@ class AudioCaptureManager: NSObject, ObservableObject {
         guard !isRecording else {
             throw AudioCaptureError.alreadyRecording
         }
-        
+
+        do {
+            try await performStart()
+        } catch {
+            abortStart()
+            throw error
+        }
+    }
+
+    /// Steps of a start attempt. Any throw is cleaned up by `abortStart()`.
+    private func performStart() async throws {
         // Step 1: Create recording folder
         let folderURL = try createRecordingFolder()
         recordingFolderURL = folderURL
@@ -72,7 +82,6 @@ class AudioCaptureManager: NSObject, ObservableObject {
         try mic.start()
         
         guard let micFormat = mic.recordingFormat else {
-            mic.stop()
             throw AudioCaptureError.invalidAudioFormat
         }
         
@@ -88,8 +97,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
             print("⚠️ System audio capture failed: \(error.localizedDescription)")
             print("📝 Recording microphone only. Grant Screen Recording permission in System Settings for system audio.")
             // Continue with mic only
+            system.stop()
             systemCapture = nil
         }
+        try Task.checkCancellation()
         
         // Step 4: Create file writers
         let micFileURL = folderURL.appendingPathComponent("mic.caf")
@@ -158,9 +169,45 @@ class AudioCaptureManager: NSObject, ObservableObject {
         isRecording = true
     }
     
-    /// Stop recording, mix audio files, and return mixed file URL
-    func stopRecording() async -> URL? {
-        guard isRecording else { return nil }
+    /// Release everything a failed or cancelled start attempt created.
+    /// Deletes the attempt's folder when it holds no usable audio.
+    private func abortStart() {
+        micCapture?.onAudioBuffer = nil
+        micCapture?.onConfigurationChanged = nil
+        micCapture?.onEngineFailed = nil
+        systemCapture?.onAudioBuffer = nil
+        micCapture?.stop()
+        micCapture = nil
+        systemCapture?.stop()
+        systemCapture = nil
+        micWriter?.finalize()
+        micWriter = nil
+        systemWriter?.finalize()
+        systemWriter = nil
+        durationTimer?.invalidate()
+        durationTimer = nil
+        sourceHealthTimer?.invalidate()
+        sourceHealthTimer = nil
+        isRecording = false
+        inputLevel = 0.0
+
+        if let folderURL = recordingFolderURL {
+            let fm = FileManager.default
+            let names = (try? fm.contentsOfDirectory(atPath: folderURL.path)) ?? []
+            let entries: [(name: String, bytes: Int64)] = names.map { name in
+                let attrs = try? fm.attributesOfItem(atPath: folderURL.appendingPathComponent(name).path)
+                return (name, (attrs?[.size] as? NSNumber)?.int64Value ?? 0)
+            }
+            if RecordingFolderPolicy.isDiscardable(entries: entries) {
+                try? fm.removeItem(at: folderURL)
+            }
+        }
+        recordingFolderURL = nil
+    }
+
+    /// Stop recording, mix audio files, and report which file to save
+    func stopRecording() async -> RecordingStopResult {
+        guard isRecording else { return .failed }
         
         // Stop duration timer
         durationTimer?.invalidate()
@@ -186,19 +233,20 @@ class AudioCaptureManager: NSObject, ObservableObject {
         inputLevel = 0.0
         
         guard let folderURL = recordingFolderURL else {
-            return nil
+            return .failed
         }
 
         didReportSourceDropout = false
         
         let micURL = folderURL.appendingPathComponent("mic.caf")
         let systemURL = folderURL.appendingPathComponent("system.caf")
+        let fm = FileManager.default
+        let micBytes = ((try? fm.attributesOfItem(atPath: micURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        let systemExists = fm.fileExists(atPath: systemURL.path)
         
-        // Check if we have both mic and system audio files
-        if FileManager.default.fileExists(atPath: systemURL.path) {
-            // Mix audio files
+        if systemExists {
             let mixedURL = folderURL.appendingPathComponent("mixed.caf")
-            
+            var mixSucceeded = false
             do {
                 try await AudioMixer.mix(
                     micURL: micURL,
@@ -207,18 +255,24 @@ class AudioCaptureManager: NSObject, ObservableObject {
                     micGain: 0.5,
                     systemGain: 0.5
                 )
-                
-                recordingFolderURL = nil
-                return mixedURL
+                mixSucceeded = true
             } catch {
                 errorMessage = "Failed to mix audio: \(error.localizedDescription)"
-                return nil
+                print("❌ \(errorMessage ?? "")")
+            }
+            
+            recordingFolderURL = nil
+            switch StopFallback.decide(systemExists: true, mixSucceeded: mixSucceeded, micBytes: micBytes) {
+            case .useNormalFile: return .saved(mixedURL)
+            case .useMicOnly: return .savedMicOnlyAfterMixFailure(micURL)
+            case .fail: return .failed
             }
         } else {
             // Only microphone recorded - return mic.caf
             print("📝 Using microphone recording only (no system audio)")
             recordingFolderURL = nil
-            return micURL
+            // Kept as before: even a very short mic-only recording is saved; only a missing file fails.
+            return fm.fileExists(atPath: micURL.path) ? .saved(micURL) : .failed
         }
     }
     

@@ -5,7 +5,11 @@
       "version": "1.0.0",
       "title": "Stability improvements",
       "highlights": [
-        "Fixed Retry staying disabled after a transcription was interrupted by your Mac going to sleep — you can now retry right after waking, without restarting the app"
+        "Fixed Retry staying disabled after a transcription was interrupted by your Mac going to sleep — you can now retry right after waking, without restarting the app",
+        "Clear message when a recording cannot start, with a shortcut to the right System Settings pane",
+        "Quitting while recording now saves the recording first",
+        "Warning when free disk space is low before you start recording",
+        "If microphone and system audio cannot be combined, the microphone track is now saved instead of losing the recording"
       ]
     },
     {

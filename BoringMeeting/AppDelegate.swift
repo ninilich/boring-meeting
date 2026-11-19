@@ -20,14 +20,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     var audioCaptureManager: AudioCaptureManager?
     
     // Recording state
-    @Published var isRecording = false
+    @Published private(set) var isRecording = false
     var recordingTimer: Timer?
     var recordingStartTime: Date?
     @Published var recordingDuration: TimeInterval = 0
-    @Published var isFinalizingRecording = false
+    @Published private(set) var isFinalizingRecording = false
     @Published var showRecordingInterruptedAlert = false
     @Published var recordingInterruptedMessage = ""
-    private var isStoppingRecording = false
+
+    /// Single source of truth for the recording lifecycle; `isRecording` and
+    /// `isFinalizingRecording` are mirrors for the views.
+    @Published private(set) var phase: RecordingPhase = .idle {
+        didSet {
+            isRecording = phase.showsAsRecording
+            isFinalizingRecording = phase.isFinalizing
+            updateMenu()
+            syncMenuBarIconVisibility()
+        }
+    }
+    private var startTask: Task<Void, Never>?
+    private var stopTask: Task<Void, Never>?
+    private var screenAccessRequested = false
+    private var powerOffNotified = false
+    private var terminationReplied = OneShotFlag()
+    private var terminationPending = false
 
     // Permissions state
     @Published var microphoneAuthorized = false
@@ -120,6 +136,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
 
         // Reset any meetings stuck in "in progress" from a previous interrupted session
         transcriptionManager.recoverInterruptedTranscriptions()
+
+        // Logout/shutdown/restart detection (quit confirmation is skipped for these)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleWillPowerOff),
+            name: NSWorkspace.willPowerOffNotification,
+            object: nil
+        )
 
         // Recover transcriptions interrupted by system sleep
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -296,43 +320,52 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     
     /// Toggle recording on/off
     @objc func toggleRecording() {
-        guard !isFinalizingRecording else { return }
-
-        if isRecording {
-            isRecording = false
-            stopRecording()
-            updateMenu()
-        } else {
-            startRecordingFromUI()
-        }
+        toggleRecordingFromUI()
     }
 
     /// Start recording from SwiftUI actions (toolbar/commands)
     func startRecordingFromUI() {
-        guard !isRecording, !isFinalizingRecording else { return }
+        guard phase == .idle, !terminationPending else { return }
 
         print("▶️ UI requested recording start")
 
-        if ensurePermissionGateConfirmed() {
-            isRecording = true
-            startRecording()
-            updateMenu()
-        } else {
-            print("⛔️ Recording start blocked by permission gate")
+        // Permission gate
+        refreshPermissionStatus()
+        switch PermissionGate.evaluate(mic: currentMicState(), screen: currentScreenState()) {
+        case .proceed:
+            break
+        case .waitForSystemPrompt:
+            requestPermissionsIfNeeded()
+            print("⛔️ Recording start waiting for the system permission prompt")
+            return
+        case .blocked(let failure):
+            print("⛔️ Recording start blocked by permission gate: \(failure.title)")
+            presentStartFailureAlert(failure)
+            return
         }
+
+        // Preflight confirmations (warn only, never block)
+        for confirmation in RecordingPreflight.confirmations(freeBytes: availableDiskBytes()) {
+            switch confirmation {
+            case .lowDisk(let freeBytes):
+                guard confirmLowDiskSpace(freeBytes: freeBytes) else {
+                    print("⛔️ Recording start cancelled at low disk space warning")
+                    return
+                }
+            }
+        }
+
+        beginStart()
     }
 
     /// Stop recording from SwiftUI actions (toolbar/main screen)
     func stopRecordingFromUI() {
-        guard isRecording, !isFinalizingRecording else { return }
-        isRecording = false
-        stopRecording()
-        updateMenu()
+        requestStop()
     }
 
     /// Toggle recording from SwiftUI actions
     func toggleRecordingFromUI() {
-        if isRecording {
+        if phase.showsAsRecording {
             stopRecordingFromUI()
         } else {
             startRecordingFromUI()
@@ -362,88 +395,151 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         openPermissionSettings()
     }
     
-    /// Start recording
-    private func startRecording() {
-        print("🔴 Recording started")
+    private func apply(_ event: RecordingEvent) {
+        phase = RecordingPhase.next(phase, event)
+    }
+
+    /// Start recording: the capture start runs in a cancellable task with one retry for transient failures.
+    private func beginStart() {
+        apply(.startRequested)
+        recordingDuration = 0
+
+        startTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let audioCaptureManager = self.audioCaptureManager else {
+                self.apply(.startFailed)
+                return
+            }
+
+            var attempt = 1
+            while true {
+                do {
+                    try await audioCaptureManager.startRecording()
+                    self.handleStartSucceeded()
+                    return
+                } catch {
+                    if StartRetryPolicy.shouldRetry(error: error, attempt: attempt), !Task.isCancelled {
+                        print("⚠️ Recording start failed (attempt \(attempt)), retrying: \(error.localizedDescription)")
+                        attempt += 1
+                        try? await Task.sleep(for: .seconds(StartRetryPolicy.delay))
+                        if Task.isCancelled {
+                            self.handleStartFailed(CancellationError())
+                            return
+                        }
+                        continue
+                    }
+                    self.handleStartFailed(error)
+                    return
+                }
+            }
+        }
+    }
+
+    private func handleStartSucceeded() {
+        print("✅ Audio recording started successfully")
+        startTask = nil
         recordingStartTime = Date()
         recordingDuration = 0
-        
-        // Start timer to update duration
+        apply(.startSucceeded)
+
+        if phase == .stopping {
+            // Stop was requested while starting: finish the capture that just started.
+            runStopPipeline()
+            return
+        }
+
+        print("🔴 Recording started")
+        recordingTimer?.invalidate()
         recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
                 self?.updateRecordingDuration()
             }
         }
-        
-        // Start audio recording
-        Task { @MainActor in
-            guard let audioCaptureManager = self.audioCaptureManager else { return }
-            
-            do {
-                // Start recording - system will automatically show permission dialogs if needed
-                try await audioCaptureManager.startRecording()
-                print("✅ Audio recording started successfully")
-                
-            } catch {
-                print("❌ Failed to start recording: \(error.localizedDescription)")
-                
-                // Don't show any error dialogs - let the system handle permission prompts
-                // Just reset the recording state
-                self.isRecording = false
-                self.recordingTimer?.invalidate()
-                self.recordingTimer = nil
-                self.updateMenu()
-            }
-        }
     }
-    
-    /// Stop recording
-    private func stopRecording() {
-        guard !isStoppingRecording else { return }
-        isStoppingRecording = true
-        isFinalizingRecording = true
 
-        print("⏹ Recording stopped - Duration: \(formatDuration(recordingDuration))")
+    private func handleStartFailed(_ error: Error) {
+        print("❌ Failed to start recording: \(error.localizedDescription)")
+        let stopWasRequested = phase == .stopping
+        startTask = nil
         recordingTimer?.invalidate()
         recordingTimer = nil
-        
-        // Stop audio recording
-        guard let audioCaptureManager = audioCaptureManager else {
-            isStoppingRecording = false
-            isFinalizingRecording = false
+        apply(.startFailed)
+
+        guard !stopWasRequested,
+              let failure = RecordingStartFailure.make(error: error, mic: currentMicState()) else { return }
+        presentStartFailureAlert(failure)
+    }
+
+    /// Stop recording (menu, UI, source dropout, quit)
+    private func requestStop() {
+        switch phase {
+        case .starting:
+            apply(.stopRequested)
+            startTask?.cancel()
+        case .recording:
+            apply(.stopRequested)
+            recordingTimer?.invalidate()
+            recordingTimer = nil
+            if let start = recordingStartTime {
+                recordingDuration = Date().timeIntervalSince(start)
+            }
+            print("⏹ Recording stopped - Duration: \(formatDuration(recordingDuration))")
+            runStopPipeline()
+        case .idle, .stopping:
             return
         }
-        
-        Task { @MainActor in
-            defer {
-                self.isStoppingRecording = false
-                self.isFinalizingRecording = false
-                self.updateMenu()
-                self.syncMenuBarIconVisibility()
-            }
+    }
 
-            guard let recordingURL = await audioCaptureManager.stopRecording() else {
-                print("❌ Failed to get recording URL")
-                return
-            }
-            
-            // Save recording to database
-            self.saveMeeting(audioURL: recordingURL, duration: self.recordingDuration)
-            
+    /// Finalize the capture, save the meeting. Phase must be `.stopping`.
+    private func runStopPipeline() {
+        guard let audioCaptureManager = audioCaptureManager else {
+            apply(.stopFinished)
+            return
+        }
+
+        if let start = recordingStartTime {
+            recordingDuration = Date().timeIntervalSince(start)
+        }
+
+        stopTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await audioCaptureManager.stopRecording()
+            self.handleStopResult(result)
+            self.recordingStartTime = nil
+            self.stopTask = nil
+            self.apply(.stopFinished)
+        }
+    }
+
+    private func handleStopResult(_ result: RecordingStopResult) {
+        switch result {
+        case .saved(let url):
+            saveMeeting(audioURL: url, duration: recordingDuration)
             print("✅ Recording saved successfully")
-
-            // Show notification
-            self.deliverRecordingCompletedNotification()
+            deliverRecordingCompletedNotification()
+        case .savedMicOnlyAfterMixFailure(let url):
+            saveMeeting(audioURL: url, duration: recordingDuration)
+            print("⚠️ Recording saved with microphone track only (mix failed)")
+            deliverRecordingCompletedNotification()
+            presentInfoAlert(
+                title: "Recording saved without system audio",
+                message: "The microphone and system audio could not be combined, so the meeting contains the microphone track only. The recording was saved."
+            )
+        case .failed:
+            print("❌ Failed to get recording URL")
+            presentInfoAlert(
+                title: "Recording could not be saved",
+                message: "The recording could not be finalized and no usable audio was found. Check that the disk has free space and try again."
+            )
         }
     }
 
     private func handleAudioSourceDropout(reason: String) {
-        guard isRecording else { return }
+        guard phase == .recording else { return }
 
         print("⚠️ Stopping recording after source dropout: \(reason)")
 
         updateRecordingDuration()
-        isRecording = false
 
         if reason.hasPrefix("write-error:") {
             recordingInterruptedMessage = "Recording was stopped because audio could not be written to disk. Your storage may be full or the file system is unavailable."
@@ -452,10 +548,78 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
         showRecordingInterruptedAlert = true
 
-        stopRecording()
-        updateMenu()
+        requestStop()
     }
-    
+
+    // MARK: - Alerts and preflight
+
+    private func currentMicState() -> PermissionState {
+        PermissionState(avStatus: AVCaptureDevice.authorizationStatus(for: .audio))
+    }
+
+    private func currentScreenState() -> PermissionState {
+        PermissionState(screenPreflightGranted: CGPreflightScreenCaptureAccess(), requestedBefore: screenAccessRequested)
+    }
+
+    /// Free bytes on the volume holding the recordings, nil if it cannot be read.
+    private func availableDiskBytes() -> Int64? {
+        guard let root = try? AppSettings.ensureRecordingsRootExists() else { return nil }
+        let values = try? root.resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey
+        ])
+        if let important = values?.volumeAvailableCapacityForImportantUsage { return important }
+        if let available = values?.volumeAvailableCapacity { return Int64(available) }
+        return nil
+    }
+
+    /// Returns true when the user chooses to record anyway.
+    private func confirmLowDiskSpace(freeBytes: Int64) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Low disk space"
+        alert.informativeText = DiskSpace.lowSpaceMessage(freeBytes: freeBytes)
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Record Anyway")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func presentStartFailureAlert(_ failure: RecordingStartFailure) {
+        guard !terminationPending else {
+            print("⚠️ \(failure.title) (alert skipped while quitting)")
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = failure.title
+        alert.informativeText = failure.message
+        alert.alertStyle = .warning
+        if failure.pane != nil {
+            alert.addButton(withTitle: "Open Settings")
+            alert.addButton(withTitle: "Cancel")
+        } else {
+            alert.addButton(withTitle: "OK")
+        }
+        if alert.runModal() == .alertFirstButtonReturn, let pane = failure.pane {
+            NSWorkspace.shared.open(pane.url)
+        }
+    }
+
+    private func presentInfoAlert(title: String, message: String) {
+        guard !terminationPending else {
+            print("⚠️ \(title) (alert skipped while quitting)")
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
     /// Save meeting to database
     private func saveMeeting(audioURL: URL, duration: TimeInterval) {
         let modelContext = modelContainer.mainContext
@@ -484,12 +648,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             print("✅ Meeting saved to database: \(meeting.title)")
         } catch {
             print("❌ Failed to save meeting: \(error.localizedDescription)")
-            let alert = NSAlert()
-            alert.messageText = "Failed to Save Meeting"
-            alert.informativeText = "The recording was saved to disk but could not be added to the database.\n\nError: \(error.localizedDescription)"
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+            presentInfoAlert(
+                title: "Failed to Save Meeting",
+                message: "The recording was saved to disk but could not be added to the database.\n\nError: \(error.localizedDescription)"
+            )
         }
     }
     
@@ -748,55 +910,83 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     
     /// Handle application termination
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Check if recording is in progress
-        if isRecording {
+        if terminationPending { return .terminateLater }
+
+        let action = TerminationPlan.decide(
+            phase: phase,
+            isSystemQuit: TerminationPlan.isSystemQuit(reasonCode: currentQuitReason(), powerOffNotified: powerOffNotified)
+        )
+
+        switch action {
+        case .terminateNow:
+            return .terminateNow
+        case .confirmThenFinalize:
             let alert = NSAlert()
             alert.messageText = "Recording in progress"
             alert.informativeText = "Stop recording and quit?"
             alert.alertStyle = .warning
             alert.addButton(withTitle: "Stop & Quit")
             alert.addButton(withTitle: "Cancel")
-            
-            let response = alert.runModal()
-            if response == .alertFirstButtonReturn {
-                // Stop recording and quit
-                stopRecording()
-                return .terminateNow
-            } else {
-                // Cancel quit
+            guard alert.runModal() == .alertFirstButtonReturn else {
                 return .terminateCancel
             }
+        case .finalizeWithoutPrompt, .waitForFinalize:
+            break
         }
-        
-        return .terminateNow
+
+        terminationPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.phase == .starting || self.phase == .recording {
+                self.requestStop()
+            }
+            await self.waitForIdlePhase(timeout: TerminationPlan.timeout)
+            if self.terminationReplied.fire() {
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
+    /// Waits until the recording phase is idle, or the timeout elapses.
+    private func waitForIdlePhase(timeout: TimeInterval) async {
+        guard phase != .idle else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor [weak self] in
+                guard let self else { return }
+                for await value in self.$phase.values where value == .idle { return }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeout))
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// Reason of the quit Apple event (shutdown, restart, logout), nil for a plain quit.
+    private func currentQuitReason() -> UInt32? {
+        NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?
+            .enumCodeValue
+    }
+
+    @objc private func handleWillPowerOff() {
+        powerOffNotified = true
+        // Another app may cancel the shutdown; do not let the flag outlive the attempt.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            self?.powerOffNotified = false
+        }
     }
 
     @objc private func handleSystemWake() {
+        powerOffNotified = false
         transcriptionManager.recoverSleepInterruptedTranscriptions()
     }
 
     private func requestNotificationPermissionIfNeeded() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
-    private func ensurePermissionGateConfirmed() -> Bool {
-        refreshPermissionStatus()
-
-        if allPermissionsGranted {
-            return true
-        }
-
-        // Non-blocking permission flow to avoid UI hangs:
-        // request what we can immediately and let user complete the rest via permissions panel.
-        requestPermissionsIfNeeded()
-        refreshPermissionStatus()
-
-        if allPermissionsGranted {
-            return true
-        }
-
-        print("⚠️ Permissions are not fully granted. Use Request / Open Settings / Refresh in the permissions panel.")
-        return false
     }
 
     private func isMicrophoneAuthorized() -> Bool {
@@ -808,12 +998,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     }
 
     private func openPermissionSettings() {
-        if let screenURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(screenURL)
-        }
-        if let micURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-            NSWorkspace.shared.open(micURL)
-        }
+        NSWorkspace.shared.open(RecordingStartFailure.SettingsPane.screenRecording.url)
+        NSWorkspace.shared.open(RecordingStartFailure.SettingsPane.microphone.url)
     }
 
     private func requestPermissionsIfNeeded() {
@@ -826,6 +1012,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
 
         if !isScreenCaptureAuthorized() {
+            screenAccessRequested = true
             Task {
                 if #available(macOS 14.0, *) {
                     _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
