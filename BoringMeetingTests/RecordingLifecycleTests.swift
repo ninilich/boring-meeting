@@ -329,11 +329,57 @@ final class RecordingPreflightTests: XCTestCase {
     }
 
     func testConfirmations() {
-        XCTAssertEqual(RecordingPreflight.confirmations(freeBytes: 500), [.lowDisk(freeBytes: 500)])
-        XCTAssertEqual(RecordingPreflight.confirmations(freeBytes: 0), [.lowDisk(freeBytes: 0)])
-        XCTAssertEqual(RecordingPreflight.confirmations(freeBytes: 999_999_999), [.lowDisk(freeBytes: 999_999_999)])
-        XCTAssertEqual(RecordingPreflight.confirmations(freeBytes: 1_000_000_000), [])
-        XCTAssertEqual(RecordingPreflight.confirmations(freeBytes: nil), [])
+        func c(_ f: Int64?) -> [PreflightConfirmation] {
+            RecordingPreflight.confirmations(freeBytes: f, transcriptionActive: false, warnEnabled: true)
+        }
+        XCTAssertEqual(c(500), [.lowDisk(freeBytes: 500)])
+        XCTAssertEqual(c(0), [.lowDisk(freeBytes: 0)])
+        XCTAssertEqual(c(999_999_999), [.lowDisk(freeBytes: 999_999_999)])
+        XCTAssertEqual(c(1_000_000_000), [])
+        XCTAssertEqual(c(nil), [])
+    }
+
+    // B6
+    func testTranscriptionRunningWarnsFirst() {
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: nil, transcriptionActive: true, warnEnabled: true),
+            [.transcriptionRunning])
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: 2_000_000_000, transcriptionActive: true, warnEnabled: true),
+            [.transcriptionRunning])
+    }
+
+    func testTranscriptionActiveWarnOffGivesNone() {
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: nil, transcriptionActive: true, warnEnabled: false), [])
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: 2_000_000_000, transcriptionActive: true, warnEnabled: false), [])
+    }
+
+    func testWarnOffStillKeepsLowDisk() {
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: 10, transcriptionActive: true, warnEnabled: false),
+            [.lowDisk(freeBytes: 10)])
+    }
+
+    func testBothConfirmationsInOrder() {
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: 10, transcriptionActive: true, warnEnabled: true),
+            [.transcriptionRunning, .lowDisk(freeBytes: 10)])
+    }
+
+    func testInactiveTranscriptionNeverWarns() {
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: nil, transcriptionActive: false, warnEnabled: true), [])
+        XCTAssertEqual(
+            RecordingPreflight.confirmations(freeBytes: 10, transcriptionActive: false, warnEnabled: false),
+            [.lowDisk(freeBytes: 10)])
+    }
+
+    func testConfirmationsRepeatedCallsAreStable() {
+        let a = RecordingPreflight.confirmations(freeBytes: 10, transcriptionActive: true, warnEnabled: true)
+        let b = RecordingPreflight.confirmations(freeBytes: 10, transcriptionActive: true, warnEnabled: true)
+        XCTAssertEqual(a, b)
     }
 }
 

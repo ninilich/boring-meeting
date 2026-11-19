@@ -18,13 +18,18 @@ nonisolated enum DiskSpace {
 
 nonisolated enum PreflightConfirmation: Equatable {
     case lowDisk(freeBytes: Int64)
+    case transcriptionRunning
 }
 
 nonisolated enum RecordingPreflight {
-    static func confirmations(freeBytes: Int64?) -> [PreflightConfirmation] {
-        if DiskSpace.level(freeBytes: freeBytes) == .low, let freeBytes {
-            return [.lowDisk(freeBytes: freeBytes)]
+    static func confirmations(freeBytes: Int64?, transcriptionActive: Bool, warnEnabled: Bool) -> [PreflightConfirmation] {
+        var result: [PreflightConfirmation] = []
+        if transcriptionActive && warnEnabled {
+            result.append(.transcriptionRunning)
         }
-        return []
+        if DiskSpace.level(freeBytes: freeBytes) == .low, let freeBytes {
+            result.append(.lowDisk(freeBytes: freeBytes))
+        }
+        return result
     }
 }

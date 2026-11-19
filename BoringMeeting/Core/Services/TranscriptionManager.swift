@@ -19,6 +19,8 @@ final class TranscriptionManager: ObservableObject {
     @Published private(set) var batchQueue: [UUID] = []
     @Published private(set) var batchTotal: Int = 0
     @Published private(set) var batchCompleted: Int = 0
+    /// Set only by AppDelegate: true while a recording is starting, running or saving.
+    @Published var isCaptureBusy: Bool = false
 
     private struct Run {
         let id: UUID
@@ -45,6 +47,7 @@ final class TranscriptionManager: ObservableObject {
         case modelNotInstalled
         case noAudioFile
         case alreadyRunning
+        case recordingInProgress
 
         var errorDescription: String? {
             switch self {
@@ -54,6 +57,8 @@ final class TranscriptionManager: ObservableObject {
                 return "Audio file is not available"
             case .alreadyRunning:
                 return "Transcription already running for this recording"
+            case .recordingInProgress:
+                return "Transcription is paused while a recording is in progress"
             }
         }
     }
@@ -61,6 +66,29 @@ final class TranscriptionManager: ObservableObject {
     init(modelContainer: ModelContainer, modelManager: AIModelManager) {
         self.modelContainer = modelContainer
         self.modelManager = modelManager
+    }
+
+    var hasActiveWork: Bool {
+        !runs.isEmpty || !batchQueue.isEmpty
+    }
+
+    enum BatchGate: Equatable { case start, wait, stop }
+
+    static func batchGate(isCancelled: Bool, captureBusy: Bool, hasRunningRun: Bool) -> BatchGate {
+        if isCancelled { return .stop }
+        if captureBusy || hasRunningRun { return .wait }
+        return .start
+    }
+
+    /// Waits until the batch may start its next item. Returns false if the batch was cancelled.
+    private func waitForBatchGate() async -> Bool {
+        while true {
+            switch Self.batchGate(isCancelled: Task.isCancelled, captureBusy: isCaptureBusy, hasRunningRun: !runs.isEmpty) {
+            case .stop: return false
+            case .start: return true
+            case .wait: try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
     }
 
     func progress(for meetingID: UUID) -> Double {
@@ -118,6 +146,7 @@ final class TranscriptionManager: ObservableObject {
     }
 
     func startTranscription(for meeting: Meeting, modelID: String, audioURL: URL? = nil) throws {
+        guard !isCaptureBusy else { throw StartError.recordingInProgress }
         modelManager.refreshInstalledTranscriptionModelsFromDisk()
 
         let resolvedURL = audioURL ?? meeting.fullAudioPath
@@ -325,26 +354,30 @@ final class TranscriptionManager: ObservableObject {
         batchCompleted = 0
         batchTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            // Wait for any in-flight single transcription to finish so we don't load two WhisperKit instances simultaneously.
-            while !self.runs.isEmpty && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
             for meeting in eligible {
-                guard !Task.isCancelled else { break }
-                do {
-                    if AppSettings.shared.splitAudioSources && self.dualAudioPaths(for: meeting) != nil {
-                        try self.startDualSourceTranscription(for: meeting, modelID: modelID)
-                    } else {
-                        try self.startTranscription(for: meeting, modelID: modelID)
+                var started = false
+                while !started {
+                    // Waits while a recording is active or another run is in flight (never two WhisperKit instances).
+                    guard await self.waitForBatchGate() else { return }
+                    do {
+                        if AppSettings.shared.splitAudioSources && self.dualAudioPaths(for: meeting) != nil {
+                            try self.startDualSourceTranscription(for: meeting, modelID: modelID)
+                        } else {
+                            try self.startTranscription(for: meeting, modelID: modelID)
+                        }
+                        started = true
+                    } catch StartError.recordingInProgress {
+                        continue
+                    } catch {
+                        meeting.status = .failed
+                        meeting.transcriptionError = error.localizedDescription
+                        self.saveContext("batch start error")
+                        self.batchCompleted += 1
+                        if !self.batchQueue.isEmpty { self.batchQueue.removeFirst() }
+                        break
                     }
-                } catch {
-                    meeting.status = .failed
-                    meeting.transcriptionError = error.localizedDescription
-                    self.saveContext("batch start error")
-                    self.batchCompleted += 1
-                    if !self.batchQueue.isEmpty { self.batchQueue.removeFirst() }
-                    continue
                 }
+                if !started { continue }
                 while self.isRunning(for: meeting.id) {
                     try? await Task.sleep(nanoseconds: 200_000_000)
                     if Task.isCancelled { break }
@@ -372,6 +405,7 @@ final class TranscriptionManager: ObservableObject {
     }
 
     func retryTranscription(for meeting: Meeting, modelID: String, audioURL: URL? = nil) throws {
+        guard !isCaptureBusy else { throw StartError.recordingInProgress }
         progressByMeetingID[meeting.id] = 0
         try startTranscription(for: meeting, modelID: modelID, audioURL: audioURL)
     }
@@ -558,6 +592,7 @@ final class TranscriptionManager: ObservableObject {
     }
 
     func startDualSourceTranscription(for meeting: Meeting, modelID: String) throws {
+        guard !isCaptureBusy else { throw StartError.recordingInProgress }
         modelManager.refreshInstalledTranscriptionModelsFromDisk()
 
         guard !isRunning(for: meeting.id) else {

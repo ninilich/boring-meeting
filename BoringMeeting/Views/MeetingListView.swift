@@ -472,9 +472,17 @@ struct MeetingListView: View {
 
             if !transcriptionManager.batchQueue.isEmpty {
                 VStack(spacing: 10) {
-                    Text("Transcribing \(transcriptionManager.batchCompleted + 1) of \(transcriptionManager.batchTotal)...")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    if transcriptionManager.isCaptureBusy,
+                       let currentID = transcriptionManager.batchQueue.first,
+                       !transcriptionManager.isRunning(for: currentID) {
+                        Text("Waiting for the recording to finish...")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Transcribing \(transcriptionManager.batchCompleted + 1) of \(transcriptionManager.batchTotal)...")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     if let currentID = transcriptionManager.batchQueue.first {
                         ProgressView(value: transcriptionManager.progress(for: currentID))
                             .progressViewStyle(.linear)
@@ -542,7 +550,13 @@ struct MeetingListView: View {
                             transcriptionManager.enqueueTranscriptions(for: eligibleMeetings, modelID: batchModelID)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!modelManager.isInstalled(batchModelID))
+                        .disabled(!modelManager.isInstalled(batchModelID) || transcriptionManager.isCaptureBusy)
+
+                        if transcriptionManager.isCaptureBusy {
+                            Text("Available after the recording ends.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

@@ -101,6 +101,13 @@ struct GeneralSettings: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Warn when starting a recording during transcription", isOn: $settings.warnRecordingDuringTranscription)
+                    Text("Shows a warning if you start recording while a transcription is running.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text("Auto-delete recordings older than")
                         TextField("", value: $settings.autoDeleteAfterDays, format: .number)

@@ -34,6 +34,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         didSet {
             isRecording = phase.showsAsRecording
             isFinalizingRecording = phase.isFinalizing
+            transcriptionManager.isCaptureBusy = phase.isActive
             updateMenu()
             syncMenuBarIconVisibility()
         }
@@ -345,8 +346,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
 
         // Preflight confirmations (warn only, never block)
-        for confirmation in RecordingPreflight.confirmations(freeBytes: availableDiskBytes()) {
+        let confirmations = RecordingPreflight.confirmations(
+            freeBytes: availableDiskBytes(),
+            transcriptionActive: transcriptionManager.hasActiveWork,
+            warnEnabled: AppSettings.shared.warnRecordingDuringTranscription
+        )
+        for confirmation in confirmations {
             switch confirmation {
+            case .transcriptionRunning:
+                guard confirmTranscriptionRunning() else {
+                    print("⛔️ Recording start cancelled at transcription warning")
+                    return
+                }
             case .lowDisk(let freeBytes):
                 guard confirmLowDiskSpace(freeBytes: freeBytes) else {
                     print("⛔️ Recording start cancelled at low disk space warning")
@@ -573,7 +584,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         return nil
     }
 
-    /// Returns true when the user chooses to record anyway.
+    /// Warns that a transcription is running. Returns true when the user chooses Start Anyway.
+    private func confirmTranscriptionRunning() -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Transcription is running"
+        alert.informativeText = "A transcription is in progress. Recording now may slow down your Mac and affect recording quality. The transcription will continue, and any queued recordings will wait until this recording ends."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Start Anyway")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Warns about low disk space. Returns true when the user chooses to record anyway.
     private func confirmLowDiskSpace(freeBytes: Int64) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()

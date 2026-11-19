@@ -36,6 +36,7 @@ class AppSettings: ObservableObject {
         static let defaultTranscriptionModelID = "defaultTranscriptionModelID"
         static let transcriptionLanguage = "transcriptionLanguage"
         static let unloadModelAfterTranscription = "unloadModelAfterTranscription"
+        static let warnRecordingDuringTranscription = "warnRecordingDuringTranscription"
         static let transcriptionsCompleted = "transcriptionsCompleted"
         static let reviewPromptsEnabled = "reviewPromptsEnabled"
         static let visibleLanguageIDs = "visibleLanguageIDs"
@@ -207,6 +208,13 @@ class AppSettings: ObservableObject {
         }
     }
 
+    /// If enabled, warns before starting a recording while a transcription is running
+    @Published var warnRecordingDuringTranscription: Bool {
+        didSet {
+            defaults.set(warnRecordingDuringTranscription, forKey: Keys.warnRecordingDuringTranscription)
+        }
+    }
+
     /// Total number of successfully completed transcriptions
     @Published var transcriptionsCompleted: Int {
         didSet {
@@ -343,6 +351,7 @@ class AppSettings: ObservableObject {
         }
 
         self.unloadModelAfterTranscription = defaults.object(forKey: Keys.unloadModelAfterTranscription) as? Bool ?? false
+        self.warnRecordingDuringTranscription = defaults.object(forKey: Keys.warnRecordingDuringTranscription) as? Bool ?? true
 
         self.transcriptionsCompleted = defaults.integer(forKey: Keys.transcriptionsCompleted)
         self.reviewPromptsEnabled = defaults.object(forKey: Keys.reviewPromptsEnabled) as? Bool ?? true

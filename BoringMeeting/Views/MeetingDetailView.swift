@@ -177,6 +177,11 @@ struct MeetingDetailView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Color.blue.opacity(0.8))
                     .disabled(!canStartTranscription)
+                    if transcriptionManager.isCaptureBusy {
+                        Text("Available after the recording ends.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -229,6 +234,11 @@ struct MeetingDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(!canStartTranscription)
+                    if transcriptionManager.isCaptureBusy {
+                        Text("Available after the recording ends.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -407,7 +417,9 @@ struct MeetingDetailView: View {
     }
 
     private var canStartTranscription: Bool {
-        modelManager.isInstalled(selectedTranscriptionModelID) && !transcriptionManager.isRunning(for: meeting.id)
+        modelManager.isInstalled(selectedTranscriptionModelID)
+            && !transcriptionManager.isRunning(for: meeting.id)
+            && !transcriptionManager.isCaptureBusy
     }
 
     private var isTranscriptionSelectionLocked: Bool {

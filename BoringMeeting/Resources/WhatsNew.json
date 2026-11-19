@@ -9,7 +9,8 @@
         "Clear message when a recording cannot start, with a shortcut to the right System Settings pane",
         "Quitting while recording now saves the recording first",
         "Warning when free disk space is low before you start recording",
-        "If microphone and system audio cannot be combined, the microphone track is now saved instead of losing the recording"
+        "If microphone and system audio cannot be combined, the microphone track is now saved instead of losing the recording",
+        "Transcription no longer starts during a recording; queued transcriptions continue automatically afterwards, and you get a warning (which can be turned off in Settings) when you start recording while one is running"
       ]
     },
     {

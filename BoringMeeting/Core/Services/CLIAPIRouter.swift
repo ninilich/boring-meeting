@@ -114,6 +114,8 @@ extension CLIAPIServer {
                 try transcriptionManager.startTranscription(for: meeting, modelID: modelID)
             }
             return HTTPResponse(status: 202, body: encode(StatusDTO(status: "transcription_started")))
+        } catch TranscriptionManager.StartError.recordingInProgress {
+            return HTTPResponse(status: 409, body: encode(ErrorDTO(error: "recording_in_progress")))
         } catch {
             return HTTPResponse(status: 400, body: encode(ErrorDTO(error: error.localizedDescription)))
         }
