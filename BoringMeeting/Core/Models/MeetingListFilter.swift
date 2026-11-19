@@ -31,20 +31,45 @@ enum MeetingListFilter {
 struct MeetingDayGroup: Equatable {
     let day: Date
     let ids: [UUID]
+    /// True for the single merged group of everything 7 or more calendar days old.
+    var isEarlier: Bool = false
 }
 
 /// Pure helpers for grouping the meeting list by calendar day.
 enum MeetingDayGrouping {
-    /// `now` is unused and kept only to match the specified signature.
-    /// Newest day first; items keep their input order inside a day.
+    /// Calendar days from `date` to `now` before which items go into the "Earlier" group.
+    private static let earlierThresholdDays = 7
+
+    /// Newest day first; items keep their input order inside a group.
+    /// Items 7 or more calendar days before `now` are merged into one trailing "Earlier" group
+    /// whose `day` is the start of day of its newest item. Future dates keep their own day group.
     static func group(_ items: [(id: UUID, date: Date)], calendar: Calendar, now: Date) -> [MeetingDayGroup] {
+        let today = calendar.startOfDay(for: now)
         var idsByDay: [Date: [UUID]] = [:]
+        var earlierIDs: [UUID] = []
+        var earlierNewest: Date?
         for item in items {
-            idsByDay[calendar.startOfDay(for: item.date), default: []].append(item.id)
+            let day = calendar.startOfDay(for: item.date)
+            let diff = calendar.dateComponents([.day], from: day, to: today).day ?? 0
+            if diff >= earlierThresholdDays {
+                earlierIDs.append(item.id)
+                if earlierNewest.map({ day > $0 }) ?? true { earlierNewest = day }
+            } else {
+                idsByDay[day, default: []].append(item.id)
+            }
         }
-        return idsByDay
+        var groups = idsByDay
             .map { MeetingDayGroup(day: $0.key, ids: $0.value) }
             .sorted { $0.day > $1.day }
+        if let earlierNewest {
+            groups.append(MeetingDayGroup(day: earlierNewest, ids: earlierIDs, isEarlier: true))
+        }
+        return groups
+    }
+
+    /// "Earlier" for the merged group, otherwise the day header.
+    static func title(for group: MeetingDayGroup, calendar: Calendar, now: Date) -> String {
+        group.isEarlier ? "Earlier" : headerTitle(for: group.day, calendar: calendar, now: now)
     }
 
     /// "Today", "Yesterday", otherwise a medium-style date.

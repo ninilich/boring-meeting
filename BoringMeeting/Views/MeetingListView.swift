@@ -169,7 +169,7 @@ struct MeetingListView: View {
                 ScrollViewReader { proxy in
                     List(selection: $selectedMeetingIDs) {
                         ForEach(groups, id: \.day) { group in
-                            daySeparator(for: group.day)
+                            daySeparator(for: group)
                             ForEach(group.ids.compactMap { visibleByID[$0] }) { meeting in
                                 MeetingRow(meeting: meeting, isQueued: queuedIDs.contains(meeting.id))
                                     .id(meeting.id)
@@ -739,9 +739,9 @@ struct MeetingListView: View {
         matchingIDs = Set(MeetingListFilter.apply(meetings, query: appliedQuery).map(\.id))
     }
 
-    private func daySeparator(for day: Date) -> some View {
+    private func daySeparator(for group: MeetingDayGroup) -> some View {
         HStack(spacing: 6) {
-            Text(MeetingDayGrouping.headerTitle(for: day, calendar: .current, now: Date()))
+            Text(MeetingDayGrouping.title(for: group, calendar: .current, now: Date()))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize()
