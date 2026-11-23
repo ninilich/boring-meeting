@@ -5,21 +5,13 @@
       "version": "1.0.0",
       "title": "Stability improvements",
       "highlights": [
-        "Fixed Retry staying disabled after a transcription was interrupted by your Mac going to sleep — you can now retry right after waking, without restarting the app",
-        "Clear message when a recording cannot start, with a shortcut to the right System Settings pane",
-        "Quitting while recording now saves the recording first",
-        "Warning when free disk space is low before you start recording",
-        "If microphone and system audio cannot be combined, the microphone track is now saved instead of losing the recording",
-        "Transcription no longer starts during a recording; queued transcriptions continue automatically afterwards, and you get a warning (which can be turned off in Settings) when you start recording while one is running",
-        "Leftover empty or broken recording folders from interrupted sessions are now cleaned up automatically; recordings that could not be finished are never deleted, and are listed in Settings with Show in Finder",
-        "Storage used by your recordings is now shown in Settings, with Reveal in Finder",
-        "Recording names are now cleaned up consistently, including names set from the command line",
-        "Search your recordings by title or transcript, and see them grouped by day in the list; recordings older than a week are grouped under \"Earlier\"",
-        "The bmeeting command line tool now shows a clear error instead of reporting success when a transcription cannot start (for example during a recording)",
-        "Better VoiceOver support, and the recording indicator no longer pulses when Reduce Motion is on",
-        "This is the last BoringMeeting release in the App Store. Future versions will be published as open source releases.",
-        "Check for updates now also looks at open source releases, so you will be notified when a new version is published there.",
-        "About now links to the open source releases and notes that data is not migrated between App Store and open source builds."
+        "Search your recordings by title or transcript, and browse them grouped by day",
+        "Safer recording: a warning when disk space is low, a clear message if a recording cannot start, and your recording is saved when you quit",
+        "Unfinished recordings are never deleted automatically",
+        "Transcription now waits while you record and continues afterwards",
+        "Retry works again right after your Mac wakes from sleep",
+        "Better VoiceOver support",
+        "This is the last release in the App Store. New versions will be published as open source releases, and Check for updates in About will tell you when one is available. Your data is not transferred between the two, so switching means reinstalling the app"
       ]
     },
     {
