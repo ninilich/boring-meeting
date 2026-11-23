@@ -109,11 +109,6 @@ final class UpdateCheckerService: ObservableObject {
     func checkForUpdatesManually() async {
         clearKnownUpdateIfCurrentVersionCatchesUp()
 
-        if let knownUpdate {
-            manualCheckState = .updateAvailable(knownUpdate.version)
-            return
-        }
-
         manualCheckState = .checking
 
         // Joins a check that is already running (single-flight) instead of starting a second one.
@@ -175,8 +170,9 @@ final class UpdateCheckerService: ObservableObject {
             setKnownUpdate(version: version, url: url, source: .appStore)
         case let .gitHubUpdate(version, url):
             setKnownUpdate(version: version, url: url, source: .gitHub)
-        case .upToDate:
-            clearKnownUpdate()
+        case .upToDate(let unreachable):
+            // A partial result cannot prove the stored update is gone: keep it.
+            if unreachable == nil { clearKnownUpdate() }
         case .failed(let failure):
             NSLog("BoringMeeting: update check failed: \(failure)")
         }

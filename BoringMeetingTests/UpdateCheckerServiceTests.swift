@@ -413,14 +413,102 @@ final class UpdateCheckerServiceTests: XCTestCase {
         XCTAssertNil(stamped())
     }
 
-    func testManualWithKnownUpdateReturnsEarlyWithoutRequests() async {
+    // MARK: manual check with a stored known update always re-checks
+
+    /// Seeds a known App Store update 99.0.0 via a first manual check, then reconfigures the stub.
+    private func seededService() async -> UpdateCheckerService {
         state.configure(itunes: Self.itunes("99.0.0"), github: Self.status(404))
         let s = makeService()
         await s.checkForUpdatesManually()
-        let n = state.requests.count
+        XCTAssertEqual(s.knownUpdateVersion, "99.0.0")
+        return s
+    }
+
+    func testManualWithKnownUpdateStillMakesBothRequests() async {
+        let s = await seededService()
+        state.configure(itunes: Self.itunes("99.0.0"), github: Self.status(404))
         await s.checkForUpdatesManually()
+        XCTAssertEqual(state.count(host: "itunes.apple.com"), 1)
+        XCTAssertEqual(state.count(host: "api.github.com"), 1)
         XCTAssertEqual(s.manualCheckState, .updateAvailable("99.0.0"))
-        XCTAssertEqual(state.requests.count, n)
+    }
+
+    func testManualKnownUpdateReplacedByFresherFoundUpdate() async {
+        let s = await seededService()
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v120.0.0"))
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .updateAvailable("120.0.0"))
+        XCTAssertEqual(s.knownUpdateVersion, "120.0.0")
+        XCTAssertEqual(s.knownUpdateURL?.host, "github.com")
+        XCTAssertEqual(try? storedDict()["version"] as? String, "120.0.0")
+    }
+
+    func testManualKnownUpdateClearedWhenFullyUpToDate() async {
+        let s = await seededService()
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v0.0.1"))
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .upToDate)
+        XCTAssertNil(s.knownUpdateVersion)
+        XCTAssertNil(s.knownUpdateURL)
+        XCTAssertNil(defaults.data(forKey: knownKey), "cleared update must not persist")
+        XCTAssertNil(makeService().knownUpdateVersion)
+    }
+
+    func testManualStoredGitHubUpdateDisappearsWhenGitHubNothingNewerAndAppStoreConclusive() async {
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v99.0.0"))
+        let s = makeService()
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.knownUpdateURL?.host, "github.com")
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.status(404))
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .upToDate)
+        XCTAssertNil(s.knownUpdateVersion)
+        XCTAssertNil(s.knownUpdateURL)
+    }
+
+    func testManualKnownUpdateKeptOnPartialResult() async {
+        let s = await seededService()
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.status(500))
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .upToDatePartial(.gitHub))
+        XCTAssertEqual(s.knownUpdateVersion, "99.0.0")
+        XCTAssertEqual(s.knownUpdateURL?.host, "apps.apple.com")
+        XCTAssertEqual(makeService().knownUpdateVersion, "99.0.0")
+    }
+
+    func testManualKnownUpdateKeptOnFailure() async {
+        let s = await seededService()
+        state.configure(itunes: Self.offline, github: Self.offline)
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .failed("No internet connection. Try again later."))
+        XCTAssertEqual(s.knownUpdateVersion, "99.0.0")
+        XCTAssertEqual(s.knownUpdateURL?.host, "apps.apple.com")
+    }
+
+    func testManualKnownUpdateUntouchedByCancellation() async {
+        let s = await seededService()
+        let gate = DispatchSemaphore(value: 0)
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v0.0.1"), gate: gate)
+        let task = Task { await s.checkForUpdatesManually() }
+        await waitUntil("requests start") { state.requests.count == 2 }
+        task.cancel()
+        gate.signal(); gate.signal()
+        await task.value
+        XCTAssertEqual(s.manualCheckState, .idle)
+        XCTAssertEqual(s.knownUpdateVersion, "99.0.0")
+    }
+
+    func testManualKnownUpdateUntouchedByStaleGeneration() async {
+        let s = await seededService()
+        let gate = DispatchSemaphore(value: 0)
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v0.0.1"), gate: gate)
+        let task = Task { await s.checkForUpdatesManually() }
+        await waitUntil("requests start") { state.requests.count == 2 }
+        s.resetManualCheckState()
+        gate.signal(); gate.signal()
+        await task.value
+        XCTAssertEqual(s.manualCheckState, .idle)
+        XCTAssertEqual(s.knownUpdateVersion, "99.0.0", "stale up-to-date must not clear the known update")
     }
 
     // MARK: request shape
