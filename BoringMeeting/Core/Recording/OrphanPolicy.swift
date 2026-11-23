@@ -1,10 +1,10 @@
 import Foundation
 
 nonisolated enum OrphanAction: Equatable {
-    case deleteOutright, moveToTrash
+    case deleteOutright, keepUnfinished
 }
 
-/// Decides which unreferenced recording folders the launch sweep may remove, and how.
+/// Decides which unreferenced recording folders the launch sweep may remove, and which are kept.
 nonisolated enum OrphanPolicy {
     static let minAge: TimeInterval = 300
     static let minAudioSeconds: Double = 3
@@ -36,12 +36,34 @@ nonisolated enum OrphanPolicy {
         path.split(separator: "/").map(String.init).filter { $0.hasPrefix("recording_") }
     }
 
+    /// Unreferenced recording_* folders the sweep keeps because they hold audio. Same candidate filter as `plan`,
+    /// without the cap or skip rule (display only).
+    static func unfinishedFolders(
+        folders: [RecordingFolderInfo],
+        knownFolderNames: Set<String>,
+        now: Date
+    ) -> [RecordingFolderInfo] {
+        folders.filter { folder in
+            folder.name.hasPrefix("recording_")
+                && !knownFolderNames.contains(folder.name)
+                && now.timeIntervalSince(folder.newestModification) >= minAge
+                && action(for: folder) == .keepUnfinished
+        }
+    }
+
+    /// Only folders with no recoverable audio (total bytes below the header-only threshold) are deleted.
     static func action(for folder: RecordingFolderInfo) -> OrphanAction {
-        if folder.hasUnaccountedData { return .moveToTrash }
+        if folder.hasUnaccountedData { return .keepUnfinished }
         if folder.files.isEmpty { return .deleteOutright }
         let entries = folder.files.map { (name: $0.name, bytes: $0.bytes) }
-        if RecordingFolderPolicy.isDiscardable(entries: entries) { return .deleteOutright }
-        if let seconds = folder.audioSeconds, seconds < minAudioSeconds { return .deleteOutright }
-        return .moveToTrash
+        if RecordingFolderPolicy.isDiscardable(entries: entries),
+           folder.totalBytes < RecordingFolderPolicy.headerOnlyBytes {
+            return .deleteOutright
+        }
+        if let seconds = folder.audioSeconds, seconds < minAudioSeconds,
+           folder.totalBytes < RecordingFolderPolicy.headerOnlyBytes {
+            return .deleteOutright
+        }
+        return .keepUnfinished
     }
 }

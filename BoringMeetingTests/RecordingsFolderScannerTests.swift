@@ -156,7 +156,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         try fm.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
         let info = try XCTUnwrap(RecordingsFolderScanner.scan(root: root).first)
         XCTAssertTrue(info.hasUnaccountedData)
-        XCTAssertEqual(OrphanPolicy.action(for: info), .moveToTrash)
+        XCTAssertEqual(OrphanPolicy.action(for: info), .keepUnfinished)
     }
 
     func testSymlinkInsideFolderSetsFlag() throws {
@@ -165,7 +165,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         try fm.createSymbolicLink(at: dir.appendingPathComponent("lnk"), withDestinationURL: outside)
         let info = try XCTUnwrap(RecordingsFolderScanner.scan(root: root).first { $0.name == "recording_link" })
         XCTAssertTrue(info.hasUnaccountedData)
-        XCTAssertEqual(OrphanPolicy.action(for: info), .moveToTrash)
+        XCTAssertEqual(OrphanPolicy.action(for: info), .keepUnfinished)
     }
 
     func testShortReadableSystemPlusLargeGarbageMicIsTrash() throws {
@@ -173,7 +173,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         try writeSilentCAF(at: dir.appendingPathComponent("system.caf"), seconds: 2)
         let info = try XCTUnwrap(RecordingsFolderScanner.scan(root: root).first)
         XCTAssertTrue(info.hasUnaccountedData)
-        XCTAssertEqual(OrphanPolicy.action(for: info), .moveToTrash)
+        XCTAssertEqual(OrphanPolicy.action(for: info), .keepUnfinished)
     }
 
     func testShortReadableMicPlusNotesIsTrash() throws {
@@ -181,7 +181,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         try writeSilentCAF(at: dir.appendingPathComponent("mic.caf"), seconds: 1)
         let info = try XCTUnwrap(RecordingsFolderScanner.scan(root: root).first)
         XCTAssertTrue(info.hasUnaccountedData)
-        XCTAssertEqual(OrphanPolicy.action(for: info), .moveToTrash)
+        XCTAssertEqual(OrphanPolicy.action(for: info), .keepUnfinished)
     }
 
     func testForeignAudioExtensionSetsFlag() throws {

@@ -236,7 +236,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         return !found.isEmpty
     }
 
-    /// Silently removes `recording_*` folders that no meeting references (audio to the Trash).
+    /// Unreferenced recording folders that still hold audio (shown in Settings). Zero while a recording is active.
+    func unfinishedRecordingFolders() async -> [RecordingFolderInfo] {
+        guard phase == .idle, let known = knownRecordingFolderNames() else { return [] }
+        let root = AppSettings.recordingsRootURL
+        return await Task.detached(priority: .utility) {
+            let folders = RecordingsFolderScanner.scan(root: root)
+            return OrphanPolicy.unfinishedFolders(folders: folders, knownFolderNames: known, now: Date())
+        }.value
+    }
+
+    /// Silently removes `recording_*` folders that no meeting references (only folders without audio; never uses the Trash).
     private func sweepOrphanedRecordingFolders() {
         // After a database recovery every folder lacks a row: never delete anything then.
         guard !storeWasRecovered, phase == .idle,
@@ -272,18 +282,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
                     } catch {
                         print("[OrphanSweep] Delete failed for \(item.folder.name): \(error)")
                     }
-                case .moveToTrash:
-                    do {
-                        try fm.trashItem(at: item.folder.url, resultingItemURL: nil)
-                        print("[OrphanSweep] Moved \(item.folder.name) to Trash")
-                    } catch {
-                        print("[OrphanSweep] Trash failed for \(item.folder.name): \(error); deleting permanently")
-                        do {
-                            try fm.removeItem(at: item.folder.url)
-                        } catch {
-                            print("[OrphanSweep] Delete failed for \(item.folder.name): \(error)")
-                        }
-                    }
+                case .keepUnfinished:
+                    print("[OrphanSweep] Kept unfinished recording \(item.folder.name)")
                 }
             }
         }
@@ -617,7 +617,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             print("❌ Failed to get recording URL")
             presentInfoAlert(
                 title: "Recording could not be saved",
-                message: "The recording could not be finalized and no usable audio was found. Check that the disk has free space and try again."
+                message: "The recording could not be finalized. Any audio that was captured is kept in the recordings folder and listed under unfinished recordings in Settings. Check that the disk has free space and try again."
             )
         }
     }
@@ -750,7 +750,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             print("❌ Failed to save meeting: \(error.localizedDescription)")
             presentInfoAlert(
                 title: "Failed to Save Meeting",
-                message: "The recording was saved to disk but could not be added to the database.\n\nError: \(error.localizedDescription)"
+                message: "The recording was saved to disk but could not be added to the database. The audio file stays in the recordings folder and will be listed under unfinished recordings in Settings.\n\nError: \(error.localizedDescription)"
             )
         }
     }

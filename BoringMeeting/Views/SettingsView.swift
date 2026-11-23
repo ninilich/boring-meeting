@@ -52,6 +52,7 @@ struct GeneralSettings: View {
     @EnvironmentObject private var appDelegate: AppDelegate
     @State private var meetingCount: Int?
     @State private var storageBytes: Int64?
+    @State private var unfinishedFolders: [RecordingFolderInfo] = []
     
     var body: some View {
         Form {
@@ -136,6 +137,20 @@ struct GeneralSettings: View {
                     }
                 }
                 .task { await refreshStorage() }
+
+                if !unfinishedFolders.isEmpty {
+                    HStack {
+                        let count = unfinishedFolders.count
+                        Text("\(count) unfinished \(count == 1 ? "recording" : "recordings")")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Show in Finder") {
+                            if let first = unfinishedFolders.first {
+                                NSWorkspace.shared.activateFileViewerSelecting([first.url])
+                            }
+                        }
+                    }
+                }
             } header: {
                 Label("General", systemImage: "gearshape")
                     .font(.headline)
@@ -173,6 +188,9 @@ struct GeneralSettings: View {
 
     private func refreshStorage() async {
         meetingCount = try? appDelegate.modelContainer.mainContext.fetchCount(FetchDescriptor<Meeting>())
+        let unfinished = await appDelegate.unfinishedRecordingFolders()
+        guard !Task.isCancelled else { return }
+        unfinishedFolders = unfinished
         let root = AppSettings.recordingsRootURL
         let inner = Task.detached(priority: .utility) {
             RecordingsFolderScanner.totalBytes(root: root)
