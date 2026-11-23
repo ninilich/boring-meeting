@@ -44,6 +44,10 @@ struct BoringMeetingClient {
         URLSession.shared.dataTask(with: req) { data, response, error in
             if let error {
                 result = .failure(error)
+            } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                result = .failure(CLIError.apiError(
+                    apiErrorMessage(status: http.statusCode, body: data ?? Data())
+                ))
             } else if let data {
                 result = .success(data)
             } else {
@@ -77,6 +81,20 @@ enum CLIError: Error, LocalizedError {
 
 // MARK: - Helpers
 
+/// Maps a non-2xx API response (`{"error": "<code>"}`) to a user-facing message.
+func apiErrorMessage(status: Int, body: Data) -> String {
+    let code = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? String
+    switch code {
+    case "recording_in_progress": return "A recording is in progress. Stop it first."
+    case "already_running": return "Transcription is already running."
+    case "not_found": return "Meeting not found."
+    case "transcript_not_available": return "Transcript is not available for this meeting."
+    case "title_required": return "A non-empty title is required."
+    case let code?: return code
+    case nil: return "Server returned HTTP \(status)."
+    }
+}
+
 func printOutput<T: Encodable>(_ value: T, format: OutputFormat) {
     switch format {
     case .json:
@@ -101,6 +119,10 @@ func decodeOrExit<T: Decodable>(_ type: T.Type, from data: Data) -> T {
 }
 
 func handleConnectionError(_ error: Error) -> Never {
+    if let cliError = error as? CLIError {
+        fputs("Error: \(cliError.localizedDescription)\n", stderr)
+        exit(1)
+    }
     let msg = (error as NSError).code == -1004 || (error as NSError).code == -1
         ? "Cannot connect to BoringMeeting. Make sure the app is running and CLI API is enabled in Settings."
         : error.localizedDescription
