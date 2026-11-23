@@ -23,8 +23,15 @@ The app requires an internet connection only for:
 - Setup to download open source AI/ML models that are needed for the app to function and for.
   - Downloads come directly from external open-source providers.
   - We do not collect or link any personal data to these downloads.
-- Checking updates (via AppStore)
+- Checking updates (via the App Store and GitHub, see section Update Checks below)
 - Sending an anonymous heartbeat (see section Analytics & Device Telemetry below)
+
+## Update Checks
+When you use Check for updates (or the app checks automatically), it contacts two sources:
+- The App Store: a lookup request to itunes.apple.com that includes the app's bundle identifier.
+- GitHub: a request to api.github.com (releases/latest). It is unauthenticated, sends no cookies, and uses a fixed, generic User-Agent.
+
+These requests contain no recordings, transcripts, or personal data. Like any web request, GitHub sees your IP address.
 
 ## Analytics & Device Telemetry
 We use Heartbeat to track basic app usage metrics only.

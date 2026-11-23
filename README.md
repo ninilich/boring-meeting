@@ -2,7 +2,7 @@
 
 A macOS menu bar app that records your meetings (microphone + system audio) and transcribes them locally with [WhisperKit](https://github.com/argmaxinc/WhisperKit). Your recordings and transcripts never leave your Mac.
 
-Website: https://ninilich.github.io/boring-meeting · [Download on the App Store](https://apps.apple.com/us/app/boringmeeting/id6760206449?mt=12)
+Website: https://ninilich.github.io/boring-meeting · [Download on the App Store](https://apps.apple.com/us/app/boringmeeting/id6760206449?mt=12) · Latest releases: [GitHub](https://github.com/ninilich/boring-meeting/releases)
 
 <p>
   <img src="docs/screenshot-transcript.png" width="49%" alt="Transcript view">
@@ -24,6 +24,10 @@ Website: https://ninilich.github.io/boring-meeting · [Download on the App Store
 - Apple Silicon Mac (M1 or newer)
 - macOS 15+
 - Xcode 16+ to build from source
+
+## Distribution
+
+1.0.0 is the last App Store release. Later versions are published on GitHub Releases (unsigned, see below). Data and settings are not migrated between the App Store and GitHub builds; to switch, reinstall and keep your own copy of your recordings. Check for updates in Settings > About covers both sources.
 
 ## Unsigned builds from GitHub Releases
 
@@ -68,7 +72,7 @@ Set `BMEETING_PORT` to override the port.
 
 ## Privacy
 
-Audio, recordings and transcripts stay on your device. The app downloads Whisper models from Hugging Face and checks for updates through the App Store. It also sends one anonymous heartbeat per day (truncated hash of the device UUID and the app version) via [Heartbeat](https://github.com/maierru/heartbeat-tracker). Details are in the [privacy policy](privacy-policy.md).
+Audio, recordings and transcripts stay on your device. The app downloads Whisper models from Hugging Face and checks for updates through the App Store and GitHub Releases. It also sends one anonymous heartbeat per day (truncated hash of the device UUID and the app version) via [Heartbeat](https://github.com/maierru/heartbeat-tracker). Details are in the [privacy policy](privacy-policy.md).
 
 If you fork the project, change the bundle identifier or remove `Heartbeat.start()` in `AppDelegate.swift`, otherwise your builds will be counted in the original app's statistics.
 

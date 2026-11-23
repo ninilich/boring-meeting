@@ -89,7 +89,7 @@ jobs:
           Automated unsigned build from `main`.
 
           - This DMG is not signed or notarized. macOS may show an unidentified developer warning on first launch (see the README for how to open it).
-          - Prefer the [App Store version](https://apps.apple.com/us/app/boringmeeting/id6760206449?mt=12) if you don't need to run an unsigned build.
+          - The App Store version (1.0.0) is the last one published there. This GitHub release is unsigned; see the install notes above. Data is not migrated between the App Store and GitHub builds.
           - Verify the download with the attached `.sha256` file.
           EOF
 

@@ -15,7 +15,10 @@
         "Storage used by your recordings is now shown in Settings, with Reveal in Finder",
         "Recording names are now cleaned up consistently, including names set from the command line",
         "Search your recordings by title or transcript, and see them grouped by day in the list",
-        "Better VoiceOver support, and the recording indicator no longer pulses when Reduce Motion is on"
+        "Better VoiceOver support, and the recording indicator no longer pulses when Reduce Motion is on",
+        "This is the last BoringMeeting release in the App Store. Future versions will be published as open source releases.",
+        "Check for updates now also looks at open source releases, so you will be notified when a new version is published there.",
+        "About now links to the open source releases and notes that data is not migrated between App Store and open source builds."
       ]
     },
     {
