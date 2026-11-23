@@ -10,4 +10,9 @@ nonisolated enum RecordingFolderPolicy {
             (entry.name == "mic.caf" || entry.name == "system.caf") && entry.bytes < headerOnlyBytes
         }
     }
+
+    /// Stricter rule for cleanup after a failed stop: the total size must also stay below `headerOnlyBytes`.
+    nonisolated static func isDiscardableAfterFailedStop(entries: [(name: String, bytes: Int64)]) -> Bool {
+        isDiscardable(entries: entries) && entries.reduce(0) { $0 + $1.bytes } < headerOnlyBytes
+    }
 }

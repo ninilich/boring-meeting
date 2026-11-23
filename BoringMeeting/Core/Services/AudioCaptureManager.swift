@@ -198,7 +198,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
                 let attrs = try? fm.attributesOfItem(atPath: folderURL.appendingPathComponent(name).path)
                 return (name, (attrs?[.size] as? NSNumber)?.int64Value ?? 0)
             }
-            if RecordingFolderPolicy.isDiscardable(entries: entries) {
+            if RecordingFolderPolicy.isDiscardableAfterFailedStop(entries: entries) {
                 try? fm.removeItem(at: folderURL)
             }
         }
