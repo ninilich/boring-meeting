@@ -189,7 +189,10 @@ nonisolated enum UpdateMessages {
 
     static let openSourceReleasesLink = "Open source releases"
     static let openSourceDataNote = "Data and settings are not migrated between App Store and open source builds. To switch, reinstall and keep your own copy of your recordings."
-    static let generalCaption = "Checks the App Store and open source releases for a newer version every 3 days."
+
+    static func generalCaption(intervalDays: Int) -> String {
+        "Checks the App Store and open source releases for a newer version every \(intervalDays) days."
+    }
 
     static func appStoreUpdate(version: String) -> String {
         "A new version (\(version)) is available."
@@ -227,7 +230,7 @@ nonisolated enum UpdateMessages {
             checking, upToDate, upToDateAppStoreUnreachable, upToDateOpenSourceUnreachable,
             offline, temporarilyUnavailable, genericFailure,
             openInAppStoreButton, openReleasePageButton, openSourceUpdateNote,
-            openSourceReleasesLink, openSourceDataNote, generalCaption,
+            openSourceReleasesLink, openSourceDataNote, generalCaption(intervalDays: 3),
             appStoreUpdate(version: "1.0.0"), openSourceUpdate(version: "1.0.0")
         ]
     }

@@ -189,7 +189,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         state.configure(itunes: Self.itunes("0.0.1"), github: Self.status(500))
         let s = makeService()
         await s.checkForUpdatesManually()
-        XCTAssertEqual(s.manualCheckState, .failed(UpdateMessages.text(for: .upToDate(unreachable: .gitHub))))
+        XCTAssertEqual(s.manualCheckState, .upToDatePartial(.gitHub))
         XCTAssertNil(stamped())
     }
 
@@ -244,7 +244,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
             state.configure(itunes: Self.itunes("0.0.1"), github: rl)
             let s = makeService()
             await s.checkForUpdatesManually()
-            XCTAssertEqual(s.manualCheckState, .failed(UpdateMessages.text(for: .upToDate(unreachable: .gitHub))))
+            XCTAssertEqual(s.manualCheckState, .upToDatePartial(.gitHub))
             XCTAssertEqual(state.count(host: "api.github.com"), 1, "no in-process retry")
             XCTAssertNil(stamped())
         }
@@ -271,7 +271,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         state.configure(itunes: Self.status(200, body: "garbage"), github: Self.github("v0.0.1"))
         let s = makeService()
         await s.checkForUpdatesManually()
-        XCTAssertEqual(s.manualCheckState, .failed(UpdateMessages.text(for: .upToDate(unreachable: .appStore))))
+        XCTAssertEqual(s.manualCheckState, .upToDatePartial(.appStore))
         XCTAssertNil(stamped())
     }
 
@@ -286,7 +286,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("nightly"))
         let s = makeService()
         await s.checkForUpdatesManually()
-        XCTAssertEqual(s.manualCheckState, .failed(UpdateMessages.text(for: .upToDate(unreachable: .gitHub))))
+        XCTAssertEqual(s.manualCheckState, .upToDatePartial(.gitHub))
 
         let pre = #"{"tag_name":"v99.0.0","html_url":"https://github.com/ninilich/boring-meeting/releases/tag/v99.0.0","prerelease":true}"#
         state.configure(itunes: Self.itunes("0.0.1"), github: Self.status(200, body: pre))
@@ -392,7 +392,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         XCTAssertEqual(s.knownUpdateVersion, "99.0.0")
     }
 
-    func testMissingBundleIdStillRunsGitHubAndDoesNotStamp() async {
+    func testMissingBundleIdSkipsAppStoreStillRunsGitHub() async {
         state.configure(itunes: Self.itunes("99.0.0"), github: Self.github("v99.0.0"))
         let s = UpdateCheckerService(defaults: defaults, session: session, now: { [unowned self] in self.clock },
                                      currentVersion: { "1.0.0" }, bundleIdentifier: { nil })
@@ -400,6 +400,17 @@ final class UpdateCheckerServiceTests: XCTestCase {
         XCTAssertEqual(state.count(host: "itunes.apple.com"), 0)
         XCTAssertEqual(state.count(host: "api.github.com"), 1)
         XCTAssertEqual(s.knownUpdateURL?.host, "github.com")
+        XCTAssertEqual(stamped(), t0, "GitHub newer is conclusive and stamps")
+    }
+
+    func testMissingBundleIdWithGitHubUpToDateDoesNotStamp() async {
+        state.configure(itunes: Self.itunes("99.0.0"), github: Self.github("v0.0.1"))
+        let s = UpdateCheckerService(defaults: defaults, session: session, now: { [unowned self] in self.clock },
+                                     currentVersion: { "1.0.0" }, bundleIdentifier: { nil })
+        await s.checkForUpdatesManually()
+        XCTAssertEqual(s.manualCheckState, .upToDatePartial(.appStore))
+        XCTAssertEqual(UpdateMessages.text(for: .upToDate(unreachable: .appStore)), UpdateMessages.upToDateAppStoreUnreachable)
+        XCTAssertNil(stamped())
     }
 
     func testManualWithKnownUpdateReturnsEarlyWithoutRequests() async {
@@ -482,5 +493,31 @@ final class UpdateCheckerServiceTests: XCTestCase {
         await second.value
         XCTAssertEqual(s.manualCheckState, .upToDate)
         XCTAssertEqual(state.requests.count, 2)
+    }
+
+    func testOldCheckFinishingAfterResetAndNewCheckIsDropped() async {
+        let oldGate = DispatchSemaphore(value: 0)
+        state.configure(itunes: Self.itunes("99.0.0"), github: Self.github("v99.0.0"), gate: oldGate)
+        let s = makeService()
+        let old = Task { await s.checkForUpdatesManually() }
+        await waitUntil("old requests start") { state.requests.count == 2 }
+        s.resetManualCheckState()
+        XCTAssertEqual(s.manualCheckState, .idle)
+
+        // New check: different outcome (GitHub 50.0.0), gated separately. configure() resets recorded requests.
+        let newGate = DispatchSemaphore(value: 0)
+        state.configure(itunes: Self.itunes("0.0.1"), github: Self.github("v50.0.0"), gate: newGate)
+        let fresh = Task { await s.checkForUpdatesManually() }
+        await waitUntil("new requests start") { state.requests.count == 2 }
+        // Late completion of the OLD check first.
+        oldGate.signal(); oldGate.signal()
+        await old.value
+        XCTAssertNil(s.knownUpdateVersion, "stale result must not persist an update")
+        XCTAssertNotEqual(s.manualCheckState, .updateAvailable("99.0.0"))
+        newGate.signal(); newGate.signal()
+        await fresh.value
+        XCTAssertEqual(s.manualCheckState, .updateAvailable("50.0.0"), "new check wins")
+        XCTAssertEqual(s.knownUpdateVersion, "50.0.0")
+        XCTAssertEqual(stamped(), t0)
     }
 }

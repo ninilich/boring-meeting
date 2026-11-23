@@ -152,7 +152,7 @@ struct GeneralSettings: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Check for updates automatically", isOn: $settings.updatesCheckEnabled)
-                    Text("Checks App Store for a newer version every \(AppSettings.updateCheckIntervalDays) days.")
+                    Text(UpdateMessages.generalCaption(intervalDays: AppSettings.updateCheckIntervalDays))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -621,13 +621,16 @@ struct AboutSettings: View {
         case .idle:
             return nil
         case .checking:
-            return "Checking App Store..."
+            return UpdateMessages.checking
         case .upToDate:
-            return "You're up to date."
-        case .updateAvailable(let latest):
-            return "Update available: \(latest)."
+            return UpdateMessages.upToDate
+        case .upToDatePartial(let unreachable):
+            return UpdateMessages.text(for: .upToDate(unreachable: unreachable))
+        case .updateAvailable:
+            // Shown by the known-update block above.
+            return nil
         case .failed(let reason):
-            return "Couldn't check updates: \(reason)"
+            return reason
         }
     }
 
@@ -680,17 +683,36 @@ struct AboutSettings: View {
                     }
 
                     if let knownVersion = updateChecker.knownUpdateVersion {
-                        Text("A new version (\(knownVersion)) is available.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if updateChecker.knownUpdateSource == .gitHub {
+                            Text(UpdateMessages.openSourceUpdate(version: knownVersion))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
 
-                        Button("Open in App Store") {
-                            if let url = updateChecker.knownUpdateURL {
-                                NSWorkspace.shared.open(url)
+                            Text(UpdateMessages.openSourceUpdateNote)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Button(UpdateMessages.openReleasePageButton) {
+                                if let url = updateChecker.knownUpdateURL {
+                                    NSWorkspace.shared.open(url)
+                                }
                             }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(updateChecker.knownUpdateURL == nil)
+                        } else {
+                            Text(UpdateMessages.appStoreUpdate(version: knownVersion))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+
+                            Button(UpdateMessages.openInAppStoreButton) {
+                                if let url = updateChecker.knownUpdateURL {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(updateChecker.knownUpdateURL == nil)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(updateChecker.knownUpdateURL == nil)
                     }
 
                     if let updateStatusText {
@@ -732,6 +754,14 @@ struct AboutSettings: View {
                         Link("Privacy policy", destination: AboutSettings.privacyPolicyURL)
                     }
                     .font(.caption)
+
+                    Link(UpdateMessages.openSourceReleasesLink, destination: UpdateEndpoints.releasesPageURL)
+                        .font(.caption)
+
+                    Text(UpdateMessages.openSourceDataNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)

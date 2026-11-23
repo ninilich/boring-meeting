@@ -7,6 +7,8 @@ final class UpdateCheckerService: ObservableObject {
         case idle
         case checking
         case upToDate
+        /// Up to date on one source; the payload is the source that could not be reached.
+        case upToDatePartial(UpdateSource)
         case updateAvailable(String)
         case failed(String)
     }
@@ -200,8 +202,7 @@ final class UpdateCheckerService: ObservableObject {
         case let .appStoreUpdate(version, _), let .gitHubUpdate(version, _):
             return .updateAvailable(version)
         case .upToDate(let unreachable):
-            // Partial results carry their own text (UpdateMessages); no separate state until the UI needs one.
-            if unreachable != nil { return .failed(UpdateMessages.text(for: decision)) }
+            if let unreachable { return .upToDatePartial(unreachable) }
             return .upToDate
         case .failed:
             return .failed(UpdateMessages.text(for: decision))

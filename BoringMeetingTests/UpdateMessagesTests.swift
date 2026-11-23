@@ -17,7 +17,7 @@ final class UpdateMessagesTests: XCTestCase {
         XCTAssertEqual(UpdateMessages.openSourceUpdateNote, "If you installed from the App Store, it may appear there later, or not at all.")
         XCTAssertEqual(UpdateMessages.openSourceReleasesLink, "Open source releases")
         XCTAssertEqual(UpdateMessages.openSourceDataNote, "Data and settings are not migrated between App Store and open source builds. To switch, reinstall and keep your own copy of your recordings.")
-        XCTAssertEqual(UpdateMessages.generalCaption, "Checks the App Store and open source releases for a newer version every 3 days.")
+        XCTAssertEqual(UpdateMessages.generalCaption(intervalDays: 3), "Checks the App Store and open source releases for a newer version every 3 days.")
     }
 
     func testUpdateFuncs() {
@@ -63,7 +63,7 @@ final class UpdateMessagesTests: XCTestCase {
     func testAllStringsContainsStaticStrings() {
         let all = UpdateMessages.allStrings
         for s in [UpdateMessages.checking, UpdateMessages.upToDate, UpdateMessages.offline,
-                  UpdateMessages.openReleasePageButton, UpdateMessages.openSourceDataNote, UpdateMessages.generalCaption] {
+                  UpdateMessages.openReleasePageButton, UpdateMessages.openSourceDataNote, UpdateMessages.generalCaption(intervalDays: 3)] {
             XCTAssertTrue(all.contains(s), s)
         }
     }
