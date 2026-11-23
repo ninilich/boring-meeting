@@ -3,7 +3,7 @@
   "versions": [
     {
       "version": "1.0.0",
-      "title": "Stability improvements",
+      "title": "Search and safer recording",
       "highlights": [
         "Search your recordings by title or transcript, and browse them grouped by day",
         "Safer recording: a warning when disk space is low, a clear message if a recording cannot start, and your recording is saved when you quit",

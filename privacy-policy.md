@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective Date: April 10, 2026**
+**Effective Date: November 23, 2026**
 
 ## Introduction
 This Privacy Policy for BoringMeeting describes how we handle user information. We do not collect, store on remote servers, or share any personal data with third parties. All processing happens locally on your device.
