@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import SwiftData
 import StoreKit
 
@@ -214,53 +215,22 @@ struct MeetingListView: View {
     }
 
     private var recordingPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            recordingActionButton(title: recordingActionTitle, maxWidth: .infinity)
-
-            if appDelegate.isRecording {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("Recording \(formatDuration(appDelegate.recordingDuration))")
-                        .font(.callout)
-                        .fontWeight(.medium)
-                }
-                .foregroundStyle(.red)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Recording, \(formatDuration(appDelegate.recordingDuration))")
-
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.orange.opacity(0.85))
-
-                    Text("Do not switch microphone, headphones, or audio output during recording — this may stop recording.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.top, 2)
-            } else if appDelegate.isFinalizingRecording {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Finishing recording…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text("Ready to record")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        StartStopControl(
+            state: CompactRecorderState(
+                phase: appDelegate.phase,
+                elapsed: appDelegate.recordingDuration,
+                interruptedMessage: appDelegate.showRecordingInterruptedAlert
+                    ? appDelegate.recordingInterruptedMessage : nil
+            ),
+            elapsed: appDelegate.recordingDuration,
+            isActive: appDelegate.compactMode == .full,
+            levelSource: { [appDelegate] in
+                appDelegate.audioCaptureManager?.$inputLevel.eraseToAnyPublisher()
+                    ?? Empty<Float, Never>(completeImmediately: false).eraseToAnyPublisher()
+            },
+            action: { appDelegate.toggleRecordingFromUI() }
+        )
+        .frame(height: RecordControlLayout.height)
     }
 
     private var permissionsPanel: some View {
@@ -305,83 +275,7 @@ struct MeetingListView: View {
             }
         }
         .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var idleRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 120/255, green: 220/255, blue: 148/255),
-                     Color(red: 72/255, green: 180/255, blue: 100/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var activeRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 235/255, green: 88/255, blue: 88/255),
-                     Color(red: 195/255, green: 48/255, blue: 48/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var finalizingRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 180/255, green: 180/255, blue: 180/255),
-                     Color(red: 140/255, green: 140/255, blue: 140/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var recordingActionTitle: String {
-        if appDelegate.isFinalizingRecording {
-            return "Finishing Recording..."
-        }
-        return appDelegate.isRecording ? "Stop Recording" : "Start New Recording"
-    }
-
-    private var recordingActionGradient: LinearGradient {
-        if appDelegate.isFinalizingRecording {
-            return finalizingRecordingGradient
-        }
-        return appDelegate.isRecording ? activeRecordingGradient : idleRecordingGradient
-    }
-
-    private var recordingActionIcon: String {
-        if appDelegate.isFinalizingRecording {
-            return "hourglass"
-        }
-        return appDelegate.isRecording ? "stop.fill" : "mic.fill"
-    }
-
-    private func recordingActionButton(title: String, maxWidth: CGFloat?) -> some View {
-        Button {
-            appDelegate.toggleRecordingFromUI()
-        } label: {
-            Label(title, systemImage: recordingActionIcon)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: maxWidth)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(recordingActionGradient)
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(appDelegate.isFinalizingRecording)
-        .opacity(appDelegate.isFinalizingRecording ? 0.9 : 1)
-        .accessibilityLabel(title)
-        .accessibilityValue(
-            MeetingAccessibility.recordingButtonValue(
-                phase: appDelegate.phase,
-                elapsed: formatDuration(appDelegate.recordingDuration)
-            )
-        )
+        .bmSurface(.chromeBlock)
     }
 
     private func permissionRow(title: String, granted: Bool) -> some View {
@@ -892,4 +786,41 @@ struct MeetingListView: View {
         .environmentObject(appDelegate.aiModelManager)
         .environmentObject(appDelegate.transcriptionManager)
         .frame(width: 900, height: 600)
+}
+
+/// Hosts `StartStopButton`: measures the control width and feeds the level bars only while recording.
+private struct StartStopControl: View {
+    let state: CompactRecorderState
+    let elapsed: TimeInterval
+    /// False while the window is not the active surface (compact mode): no level subscription then.
+    let isActive: Bool
+    let action: () -> Void
+    @StateObject private var levelModel: CompactLevelModel
+
+    /// `levelSource` is resolved when the subscription starts (`Deferred`), so it does not matter when the
+    /// audio capture manager was created. Only the first closure is kept by the `StateObject`.
+    init(state: CompactRecorderState, elapsed: TimeInterval, isActive: Bool,
+         levelSource: @escaping () -> AnyPublisher<Float, Never>, action: @escaping () -> Void) {
+        self.state = state
+        self.elapsed = elapsed
+        self.isActive = isActive
+        self.action = action
+        _levelModel = StateObject(wrappedValue: CompactLevelModel(
+            source: Deferred(createPublisher: levelSource).eraseToAnyPublisher()))
+    }
+
+    private var isRecording: Bool {
+        if case .recording = state { return isActive }
+        return false
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            StartStopButton(state: state, elapsed: elapsed, level: levelModel.level,
+                            controlWidth: geo.size.width, action: action)
+        }
+        .onAppear { levelModel.setActive(isRecording) }
+        .onChange(of: isRecording) { _, active in levelModel.setActive(active) }
+        .onDisappear { levelModel.setActive(false) }
+    }
 }

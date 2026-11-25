@@ -89,7 +89,7 @@ private struct CompactPressStyle: ButtonStyle {
 }
 
 /// Ring around the disc: plain, soft pulse, spinner arc, or static dashed (Reduce Motion).
-private struct CompactRingView: View {
+struct CompactRingView: View {
     let style: CompactRingStyle
     let metrics: CompactMetrics
     let theme: CompactTheme
