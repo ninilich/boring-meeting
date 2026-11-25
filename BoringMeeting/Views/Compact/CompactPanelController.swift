@@ -104,13 +104,13 @@ final class CompactPanelController {
     }
 
     func setVisible(_ visible: Bool) {
-        compactLog.notice("setVisible requested=\(visible, privacy: .public) isVisibleFlag=\(self.isVisible, privacy: .public) tornDown=\(self.isTornDown, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public) screen=\(self.panel.screen?.localizedName ?? "nil", privacy: .public) screenVisible=\(NSStringFromRect(self.currentVisible), privacy: .public)")
+        compactLog.debug("setVisible requested=\(visible, privacy: .public) isVisibleFlag=\(self.isVisible, privacy: .public) tornDown=\(self.isTornDown, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public) screen=\(self.panel.screen?.localizedName ?? "nil", privacy: .public) screenVisible=\(NSStringFromRect(self.currentVisible), privacy: .public)")
         guard !isTornDown, visible != isVisible else { return }
         isVisible = visible
         if visible {
             relayout()   // screens may have changed while hidden
             panel.orderFrontRegardless()
-            compactLog.notice("setVisible after orderFront panel.isVisible=\(self.panel.isVisible, privacy: .public) number=\(self.panel.windowNumber, privacy: .public) level=\(self.panel.level.rawValue, privacy: .public) alpha=\(self.panel.alphaValue, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
+            compactLog.debug("setVisible after orderFront panel.isVisible=\(self.panel.isVisible, privacy: .public) number=\(self.panel.windowNumber, privacy: .public) level=\(self.panel.level.rawValue, privacy: .public) alpha=\(self.panel.alphaValue, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
         } else {
             panel.orderOut(nil)
         }
@@ -190,7 +190,7 @@ final class CompactPanelController {
         refreshChrome()
         panel.setFrame(frame, display: true, animate: false)
         panel.invalidateShadow()
-        compactLog.notice("relayout final frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
+        compactLog.debug("relayout final frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
     }
 
     private func restoreFrame() {
@@ -211,7 +211,7 @@ final class CompactPanelController {
         }
         // Screen is known now; fit the scale to it and clamp.
         relayout()
-        compactLog.notice("restoreFrame hasSaved=\(hasSaved, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
+        compactLog.debug("restoreFrame hasSaved=\(hasSaved, privacy: .public) frame=\(NSStringFromRect(self.panel.frame), privacy: .public)")
     }
 
     // MARK: Chrome and accessibility
