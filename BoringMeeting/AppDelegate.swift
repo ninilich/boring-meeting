@@ -8,6 +8,14 @@ import CoreGraphics
 import ScreenCaptureKit
 import Heartbeat
 import SQLite3
+import os
+
+private let compactLog = Logger(subsystem: "org.ninil.boringmeeting", category: "compact")
+
+private func describe(_ w: NSWindow?) -> String {
+    guard let w else { return "nil" }
+    return "#\(w.windowNumber) visible=\(w.isVisible) mini=\(w.isMiniaturized) key=\(w.isKeyWindow) frame=\(NSStringFromRect(w.frame))"
+}
 
 /// Manages menu bar icon and application menu
 @MainActor
@@ -312,6 +320,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     
     /// Called by MainWindowAccessor when the main window gets attached to the view hierarchy.
     func registerMainWindow(_ window: NSWindow) {
+        compactLog.notice("registerMainWindow window=\(describe(window), privacy: .public) previousHandle=\(describe(self.recordingsWindow), privacy: .public) pendingPanelHide=\(self.pendingPanelHide, privacy: .public)")
         recordingsWindow = window
         // SwiftUI frame(minWidth/minHeight) is only a layout hint, not an NSWindow constraint.
         window.minSize = NSSize(width: 920, height: 500)
@@ -331,7 +340,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         for name in names {
             let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.compactMode == .compact,
+                    guard let self else { return }
+                    compactLog.notice("mainWindowObserver \(name.rawValue, privacy: .public) mode=\(String(describing: self.compactMode), privacy: .public) window=\(describe(self.recordingsWindow), privacy: .public)")
+                    guard self.compactMode == .compact,
                           let window = self.recordingsWindow, window.isVisible else { return }
                     self.applyCompact(.mainWindowBecameVisible)
                 }
@@ -357,6 +368,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     /// Exit: window first, then hide the panel, so at least one surface is always visible.
     private func applyCompact(_ event: CompactEvent) {
         let (newMode, effects) = CompactMode.next(compactMode, event)
+        compactLog.notice("applyCompact event=\(String(describing: event), privacy: .public) old=\(String(describing: self.compactMode), privacy: .public) new=\(String(describing: newMode), privacy: .public) panelVisible=\(String(describing: effects.panelVisible), privacy: .public) mainWindow=\(String(describing: effects.mainWindow), privacy: .public) handle=\(describe(self.recordingsWindow), privacy: .public)")
         // Leaving compact with a pending dropout notice: clear the flag first so the SwiftUI alert cannot also
         // present, then show one NSAlert after the window is back.
         var interruptedNotice: String?
@@ -402,7 +414,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     }
 
     private func ensureCompactPanel() -> CompactPanelController {
-        if let compactPanel { return compactPanel }
+        if let compactPanel {
+            compactLog.notice("ensureCompactPanel reused")
+            return compactPanel
+        }
+        compactLog.notice("ensureCompactPanel creating")
         let level = audioCaptureManager?.$inputLevel.eraseToAnyPublisher()
             ?? Empty<Float, Never>(completeImmediately: false).eraseToAnyPublisher()
         let panel = CompactPanelController(
@@ -445,12 +461,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
     }
 
+    /// Menu bar app: it must keep running with no windows (compact mode hides the main window, the red button closes it).
+    /// SwiftUI's single `Window` scene otherwise quits the app when the last regular window goes away.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        compactLog.notice("applicationShouldTerminateAfterLastWindowClosed asked mode=\(String(describing: self.compactMode), privacy: .public) handle=\(describe(self.recordingsWindow), privacy: .public) -> false")
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         compactPanel?.tearDown()
     }
 
     /// Brings the main window to the front, reopening the scene if the window is gone.
     @objc func showMainWindow() {
+        compactLog.notice("showMainWindow before handle=\(describe(self.recordingsWindow), privacy: .public) hasOpenAction=\(self.openMainWindowAction != nil, privacy: .public)")
         NSApp.activate(ignoringOtherApps: true)
         guard let window = recordingsWindow else {
             openMainWindowAction?()
@@ -460,14 +484,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             window.deminiaturize(nil)
         }
         window.makeKeyAndOrderFront(nil)
+        compactLog.notice("showMainWindow after handle=\(describe(window), privacy: .public)")
     }
 
     /// Hides the main window without closing it (never close(): that would destroy the handle).
     func hideMainWindow() {
+        compactLog.notice("hideMainWindow before handle=\(describe(self.recordingsWindow), privacy: .public)")
         recordingsWindow?.orderOut(nil)
+        compactLog.notice("hideMainWindow after handle=\(describe(self.recordingsWindow), privacy: .public)")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        compactLog.notice("applicationShouldHandleReopen hasVisibleWindows=\(flag, privacy: .public) mode=\(String(describing: self.compactMode), privacy: .public) handle=\(describe(self.recordingsWindow), privacy: .public)")
         if compactMode == .compact {
             applyCompact(.exitRequested)
             // applyCompact already requested a reopen when the handle is gone: one request only.
