@@ -62,6 +62,17 @@ nonisolated enum CompactRecorderState: Equatable {
         }
     }
 
+    /// Same wording as `MeetingAccessibility.recordingButtonValue` (interrupted is idle + message: "Stopped").
+    var accessibilityValue: String {
+        switch self {
+        case .idle: return "Ready"
+        case .starting: return "Starting"
+        case .recording(let elapsed): return "Recording, \(elapsed)"
+        case .finishing: return "Finishing recording"
+        case .interrupted: return "Stopped"
+        }
+    }
+
     var accessibilityLabel: String {
         switch self {
         case .idle: return "BoringMeeting, Ready"

@@ -205,6 +205,21 @@ final class CompactModeTests: XCTestCase {
         }
     }
 
+    func testAccessibilityValueEveryState() {
+        XCTAssertEqual(state(.idle).accessibilityValue, "Ready")
+        XCTAssertEqual(state(.starting).accessibilityValue, "Starting")
+        XCTAssertEqual(state(.recording, 757).accessibilityValue, "Recording, 12:37")
+        XCTAssertEqual(state(.recording, 3723).accessibilityValue, "Recording, 1:02:03")
+        XCTAssertEqual(state(.stopping).accessibilityValue, "Finishing recording")
+        XCTAssertEqual(state(.idle, 0, "Mic lost").accessibilityValue, "Stopped")
+    }
+
+    func testAccessibilityValueNeverLeaksInterruptedMessage() {
+        let msg = "Secret device message 42"
+        XCTAssertFalse(state(.idle, 0, msg).accessibilityValue.contains(msg))
+        XCTAssertFalse(state(.idle, 0, msg).accessibilityValue.contains("42"))
+    }
+
     func testMappingIsDeterministic() {
         XCTAssertEqual(state(.recording, 42), state(.recording, 42))
     }
