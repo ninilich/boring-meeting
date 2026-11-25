@@ -66,7 +66,11 @@ struct MeetingListView: View {
         } message: {
             Text("Enter a new name for this recording")
         }
-        .alert("Recording Stopped", isPresented: $appDelegate.showRecordingInterruptedAlert) {
+        .alert("Recording Stopped", isPresented: Binding(
+            // In compact mode the notice is shown by the panel and, on expand, by AppDelegate's NSAlert.
+            get: { appDelegate.showRecordingInterruptedAlert && appDelegate.compactMode == .full },
+            set: { appDelegate.showRecordingInterruptedAlert = $0 }
+        )) {
             Button("OK", role: .cancel) { }
         } message: {
             Text(appDelegate.recordingInterruptedMessage)
@@ -139,6 +143,15 @@ struct MeetingListView: View {
                     Image(systemName: "gearshape")
                 }
                 .help("Open Settings")
+            }
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    appDelegate.enterCompactMode()
+                } label: {
+                    Image(systemName: "pip.enter")
+                }
+                .help("Compact Mode (Shift-Cmd-M)")
+                .accessibilityLabel("Enter Compact Mode")
             }
         }
         .frame(minWidth: 290, maxHeight: .infinity, alignment: .top)

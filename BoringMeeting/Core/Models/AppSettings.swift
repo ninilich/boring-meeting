@@ -47,6 +47,7 @@ class AppSettings: ObservableObject {
         static let suppressedWhatsNewVersion = "suppressedWhatsNewVersion"
         static let lastSeenWhatsNewVersion = "lastSeenWhatsNewVersion"
         static let hideMenuBarIcon = "hideMenuBarIcon"
+        static let compactScale = "compactScale"
         static let cliAPIEnabled = "cliAPIEnabled"
         static let cliAPIPort = "cliAPIPort"
         static let transcriptionSpeedSamples = "transcriptionSpeedSamples"
@@ -289,6 +290,15 @@ class AppSettings: ObservableObject {
         }
     }
 
+    /// Size of the compact floating recorder (1.0...3.0 in steps of 0.25). Always sanitized.
+    @Published var compactScale: Double {
+        didSet {
+            let clean = CompactScale.sanitized(compactScale)
+            if clean != compactScale { compactScale = clean; return }
+            defaults.set(compactScale, forKey: Keys.compactScale)
+        }
+    }
+
     /// Whether the local CLI HTTP API server is enabled
     @Published var cliAPIEnabled: Bool {
         didSet {
@@ -369,6 +379,7 @@ class AppSettings: ObservableObject {
         self.suppressedWhatsNewVersion = defaults.string(forKey: Keys.suppressedWhatsNewVersion) ?? ""
         self.lastSeenWhatsNewVersion = defaults.string(forKey: Keys.lastSeenWhatsNewVersion) ?? ""
         self.hideMenuBarIcon = defaults.object(forKey: Keys.hideMenuBarIcon) as? Bool ?? false
+        self.compactScale = CompactScale.sanitized(defaults.object(forKey: Keys.compactScale) as? Double ?? CompactScale.defaultValue)
         self.cliAPIEnabled = defaults.object(forKey: Keys.cliAPIEnabled) as? Bool ?? false
         self.cliAPIPort = defaults.object(forKey: Keys.cliAPIPort) as? Int ?? 49484
         self.autoDeleteAfterDays = defaults.object(forKey: Keys.autoDeleteAfterDays) as? Int ?? 0

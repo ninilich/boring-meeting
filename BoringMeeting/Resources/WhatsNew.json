@@ -10,6 +10,7 @@
         "Transcription now waits while you record and continues afterwards",
         "Retry works again right after your Mac wakes from sleep",
         "Better VoiceOver support",
+        "Compact mode: collapse BoringMeeting into a small floating recorder with a big Start/Stop button, and adjust its size in Settings",
         "This is the last release in the App Store. New versions will be published as open source releases, and Check for updates in About will tell you when one is available. Your data is not transferred between the two, so switching means reinstalling the app"
       ]
     },

@@ -155,6 +155,8 @@ struct GeneralSettings: View {
                 Label("General", systemImage: "gearshape")
                     .font(.headline)
             }
+            CompactScaleSection(settings: settings)
+
             CLIAPISection(settings: settings, appDelegate: appDelegate)
 
             Section {
@@ -828,4 +830,68 @@ struct AboutSettings: View {
         .environmentObject(AIModelManager())
         .environmentObject(UpdateCheckerService())
         .environmentObject(AppDelegate())
+}
+
+/// "Compact mode" settings: size slider with a static, non-interactive preview.
+struct CompactScaleSection: View {
+    @ObservedObject var settings: AppSettings
+
+    /// Width available for the preview inside the 500 pt Settings window.
+    private static let previewMaxWidth: CGFloat = 340
+
+    static func scaleLabel(_ scale: Double) -> String {
+        let text = String(format: "%.2f", scale)
+            .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+        return text + "x"
+    }
+
+    var body: some View {
+        let metrics = CompactMetrics(scale: settings.compactScale)
+        let fit = min(1, Self.previewMaxWidth / metrics.panelSize.width)
+
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Compact mode size:")
+                    Text("1x").font(.caption).foregroundStyle(.secondary)
+                    Slider(value: $settings.compactScale, in: CompactScale.range, step: CompactScale.step)
+                        .accessibilityLabel("Compact mode size")
+                        .accessibilityValue("\(Int((settings.compactScale * 100).rounded())) percent")
+                    Text("3x").font(.caption).foregroundStyle(.secondary)
+                    Text(Self.scaleLabel(settings.compactScale))
+                        .monospacedDigit()
+                        .frame(minWidth: 44, alignment: .trailing)
+                }
+                Text("Size of the floating recorder. Applies immediately.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                CompactRecorderView(
+                    state: .recording(elapsed: "12:37"),
+                    level: 0.6,
+                    metrics: metrics,
+                    accessibilityOverride: CompactAccessibilityFlags(reduceMotion: true),
+                    showsChrome: true,
+                    onPrimary: {},
+                    onExpand: {}
+                )
+                .scaleEffect(fit, anchor: .topLeading)
+                .frame(width: metrics.panelSize.width * fit, height: metrics.panelSize.height * fit, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+                if fit < 1 {
+                    Text("Preview reduced to fit")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Label("Compact mode", systemImage: "pip.enter")
+                .font(.headline)
+        }
+    }
 }

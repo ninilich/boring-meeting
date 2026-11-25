@@ -97,6 +97,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     /// Reopens the main scene when the window is gone (captured from ContentView's openWindow action)
     var openMainWindowAction: (() -> Void)?
     
+    // Compact mode (floating recorder). Not persisted: the app always launches in `.full` (spec D4).
+    @Published private(set) var compactMode: CompactMode = .full
+    private var compactPanel: CompactPanelController?
+    /// Exit while the main window handle was nil: the panel stays until the reopened window registers.
+    private var pendingPanelHide = false
+    private var compactStateCancellable: AnyCancellable?
+    private var mainWindowObservers: [NSObjectProtocol] = []
+
     // Settings window
     var settingsWindow: NSWindow?
 
@@ -125,6 +133,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             .sink { [weak self] _ in
                 self?.syncMenuBarIconVisibility()
             }
+            .store(in: &cancellables)
+
+        // Live size changes for the compact panel (a no-op until the panel exists; it reads the setting on creation)
+        AppSettings.shared.$compactScale
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] scale in self?.compactPanel?.applyScale(scale) }
             .store(in: &cancellables)
 
         configureSystemHelpMenuItem()
@@ -300,6 +315,138 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         recordingsWindow = window
         // SwiftUI frame(minWidth/minHeight) is only a layout hint, not an NSWindow constraint.
         window.minSize = NSSize(width: 920, height: 500)
+        observeMainWindow(window)
+        if pendingPanelHide {
+            pendingPanelHide = false
+            compactPanel?.setVisible(false)
+        }
+    }
+
+    /// The window can come back by paths we do not control (Dock, Window menu, Cmd-Tab): leave compact mode then.
+    private func observeMainWindow(_ window: NSWindow) {
+        let center = NotificationCenter.default
+        for token in mainWindowObservers { center.removeObserver(token) }
+        mainWindowObservers.removeAll()
+        let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification]
+        for name in names {
+            let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.compactMode == .compact,
+                          let window = self.recordingsWindow, window.isVisible else { return }
+                    self.applyCompact(.mainWindowBecameVisible)
+                }
+            }
+            mainWindowObservers.append(token)
+        }
+    }
+
+    // MARK: - Compact mode
+
+    func enterCompactMode() { applyCompact(.enterRequested) }
+    func exitCompactMode() { applyCompact(.exitRequested) }
+
+    func toggleCompactMode() {
+        if compactMode == .compact { exitCompactMode() } else { enterCompactMode() }
+    }
+
+    @objc private func toggleCompactModeFromMenu() { toggleCompactMode() }
+
+    @objc private func showRecordingsFromMenu() { exitCompactMode() }
+
+    /// Runs the pure reducer and executes the effects. Enter: panel first, then hide the window.
+    /// Exit: window first, then hide the panel, so at least one surface is always visible.
+    private func applyCompact(_ event: CompactEvent) {
+        let (newMode, effects) = CompactMode.next(compactMode, event)
+        // Leaving compact with a pending dropout notice: clear the flag first so the SwiftUI alert cannot also
+        // present, then show one NSAlert after the window is back.
+        var interruptedNotice: String?
+        if compactMode == .compact, newMode == .full, showRecordingInterruptedAlert {
+            interruptedNotice = recordingInterruptedMessage
+            showRecordingInterruptedAlert = false
+        }
+        compactMode = newMode
+        if effects.panelVisible == true {
+            pendingPanelHide = false
+            ensureCompactPanel().setVisible(true)
+        }
+        switch effects.mainWindow {
+        case .show: showMainWindow()
+        case .hide: hideMainWindow()
+        case .none: break
+        }
+        if effects.panelVisible == false {
+            if effects.mainWindow == .show, !(recordingsWindow.map { $0.isVisible || $0.isMiniaturized } ?? false) {
+                // No window handle (closed with the red button): keep the panel until the reopened window registers.
+                pendingPanelHide = true
+            } else {
+                compactPanel?.setVisible(false)
+            }
+        }
+        updateMenu()
+        if let message = interruptedNotice {
+            DispatchQueue.main.async { [weak self] in
+                self?.presentRecordingInterruptedAlert(message: message)
+            }
+        }
+    }
+
+    private func presentRecordingInterruptedAlert(message: String) {
+        guard !terminationPending else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Recording Stopped"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func ensureCompactPanel() -> CompactPanelController {
+        if let compactPanel { return compactPanel }
+        let level = audioCaptureManager?.$inputLevel.eraseToAnyPublisher()
+            ?? Empty<Float, Never>(completeImmediately: false).eraseToAnyPublisher()
+        let panel = CompactPanelController(
+            state: currentCompactState(),
+            level: level,
+            scale: AppSettings.shared.compactScale,
+            onPrimary: { [weak self] in self?.compactPrimaryAction() },
+            onExpand: { [weak self] in self?.exitCompactMode() }
+        )
+        compactPanel = panel
+        // @Published publishes in willSet: hop to the next run loop turn so the values are already stored.
+        compactStateCancellable = Publishers.MergeMany(
+            $phase.map { _ in () }.eraseToAnyPublisher(),
+            $recordingDuration.map { _ in () }.eraseToAnyPublisher(),
+            $showRecordingInterruptedAlert.map { _ in () }.eraseToAnyPublisher(),
+            $recordingInterruptedMessage.map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in
+            guard let self else { return }
+            self.compactPanel?.setState(self.currentCompactState())
+        }
+        return panel
+    }
+
+    private func currentCompactState() -> CompactRecorderState {
+        CompactRecorderState(
+            phase: phase,
+            elapsed: recordingDuration,
+            interruptedMessage: showRecordingInterruptedAlert ? recordingInterruptedMessage : nil
+        )
+    }
+
+    /// Same entry points as the menu bar item; a click while starting cancels the start.
+    private func compactPrimaryAction() {
+        switch currentCompactState().primaryAction {
+        case .start: startRecordingFromUI()
+        case .stop: stopRecordingFromUI()
+        case .none: break
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        compactPanel?.tearDown()
     }
 
     /// Brings the main window to the front, reopening the scene if the window is gone.
@@ -321,6 +468,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if compactMode == .compact {
+            applyCompact(.exitRequested)
+            // applyCompact already requested a reopen when the handle is gone: one request only.
+            return false
+        }
         guard let window = recordingsWindow else {
             // Window is gone: let SwiftUI reopen the scene.
             return true
@@ -359,12 +511,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         // Show Recordings
         let showItem = NSMenuItem(
             title: "Show Recordings",
-            action: #selector(showMainWindow),
+            action: #selector(showRecordingsFromMenu),
             keyEquivalent: ""
         )
         showItem.target = self
         showItem.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: nil)
         menu.addItem(showItem)
+
+        // Compact Mode (checkmark while active)
+        let compactItem = NSMenuItem(
+            title: "Compact Mode",
+            action: #selector(toggleCompactModeFromMenu),
+            keyEquivalent: ""
+        )
+        compactItem.tag = 300
+        compactItem.target = self
+        compactItem.state = compactMode == .compact ? .on : .off
+        compactItem.image = NSImage(systemSymbolName: "pip.enter", accessibilityDescription: nil)
+        menu.addItem(compactItem)
 
         // Settings
         let settingsItem = NSMenuItem(
@@ -532,6 +696,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     private func beginStart() {
         apply(.startRequested)
         recordingDuration = 0
+        showRecordingInterruptedAlert = false
 
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -825,6 +990,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         if let settingsItem = menu.item(withTag: 200) {
             settingsItem.image = settingsMenuImage(showBadge: updateChecker.hasKnownUpdate)
         }
+
+        menu.item(withTag: 300)?.state = compactMode == .compact ? .on : .off
         
         // Update menu bar icon to show recording state
         updateMenuBarIcon()
@@ -1062,6 +1229,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         case .terminateNow:
             return .terminateNow
         case .confirmThenFinalize:
+            // In compact mode no window of ours is visible and the app may be inactive (status menu quit):
+            // bring it forward so the confirmation is not hidden behind the call app.
+            if compactMode == .compact {
+                NSApp.activate(ignoringOtherApps: true)
+            }
             let alert = NSAlert()
             alert.messageText = "Recording in progress"
             alert.informativeText = "Stop recording and quit?"

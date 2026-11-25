@@ -26,6 +26,12 @@ struct BoringMeetingApp: App {
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(appDelegate.isRecording)
             }
+            CommandGroup(after: .toolbar) {
+                Button(appDelegate.compactMode == .compact ? "Exit Compact Mode" : "Enter Compact Mode") {
+                    appDelegate.toggleCompactMode()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
         }
     }
 }
