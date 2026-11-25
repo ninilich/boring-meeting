@@ -91,8 +91,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         super.init()
     }
     
-    // Main recordings window
-    var recordingsWindow: NSWindow?
+    // Main recordings window (registered by MainWindowAccessor; nil after the red button closed it)
+    weak var recordingsWindow: NSWindow?
+
+    /// Reopens the main scene when the window is gone (captured from ContentView's openWindow action)
+    var openMainWindowAction: (() -> Void)?
     
     // Settings window
     var settingsWindow: NSWindow?
@@ -190,14 +193,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             )
             self.updateMenu()
             self.presentWhatsNewIfNeeded()
-        }
-
-        // Enforce a hard minimum size for the main recordings window.
-        // SwiftUI frame(minWidth/minHeight) is only a layout hint, not an NSWindow constraint.
-        DispatchQueue.main.async {
-            NSApplication.shared.windows
-                .first(where: { $0.styleMask.contains(.resizable) })?
-                .minSize = NSSize(width: 920, height: 500)
         }
 
         if storeWasRecovered {
@@ -300,6 +295,42 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
     }
     
+    /// Called by MainWindowAccessor when the main window gets attached to the view hierarchy.
+    func registerMainWindow(_ window: NSWindow) {
+        recordingsWindow = window
+        // SwiftUI frame(minWidth/minHeight) is only a layout hint, not an NSWindow constraint.
+        window.minSize = NSSize(width: 920, height: 500)
+    }
+
+    /// Brings the main window to the front, reopening the scene if the window is gone.
+    @objc func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = recordingsWindow else {
+            openMainWindowAction?()
+            return
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Hides the main window without closing it (never close(): that would destroy the handle).
+    func hideMainWindow() {
+        recordingsWindow?.orderOut(nil)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let window = recordingsWindow else {
+            // Window is gone: let SwiftUI reopen the scene.
+            return true
+        }
+        if !window.isVisible || window.isMiniaturized {
+            showMainWindow()
+        }
+        return false
+    }
+
     /// Setup dropdown menu
     private func setupMenu() {
         guard statusItem != nil else { return }
@@ -325,6 +356,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         // Separator
         menu.addItem(NSMenuItem.separator())
         
+        // Show Recordings
+        let showItem = NSMenuItem(
+            title: "Show Recordings",
+            action: #selector(showMainWindow),
+            keyEquivalent: ""
+        )
+        showItem.target = self
+        showItem.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: nil)
+        menu.addItem(showItem)
+
         // Settings
         let settingsItem = NSMenuItem(
             title: "Settings...",

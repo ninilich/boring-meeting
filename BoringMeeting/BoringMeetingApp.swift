@@ -11,7 +11,7 @@ struct BoringMeetingApp: App {
     
     var body: some Scene {
         // Main window - shows meeting list
-        WindowGroup {
+        Window("BoringMeeting", id: "main") {
             ContentView()
                 .modelContainer(appDelegate.modelContainer)
                 .environmentObject(appDelegate)
