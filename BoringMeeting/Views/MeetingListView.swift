@@ -91,6 +91,10 @@ struct MeetingListView: View {
     /// IDs matching `appliedQuery`; nil when no filter is active.
     @State private var matchingIDs: Set<UUID>?
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
 
     var body: some View {
         NavigationSplitView {
@@ -312,7 +316,7 @@ struct MeetingListView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(theme.color(.warning))
                 Text("Permissions required")
             }
                 .font(.headline)
@@ -354,11 +358,14 @@ struct MeetingListView: View {
     }
 
     private func permissionRow(title: String, granted: Bool) -> some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
             Spacer()
+            Image(systemName: granted ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(theme.color(granted ? .success : .record))
+                .accessibilityHidden(true)
             Text(granted ? "Granted" : "Missing")
-                .foregroundStyle(granted ? .green : .red)
+                .foregroundStyle(theme.color(.text))
                 .fontWeight(.medium)
         }
         .font(.callout)
@@ -728,7 +735,7 @@ struct MeetingListView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize()
             Rectangle()
-                .fill(Color.gray.opacity(0.3))
+                .fill(theme.color(BMRole.separator))
                 .frame(height: 1)
         }
         .padding(.top, 4)
