@@ -254,13 +254,9 @@ struct TranscriptionSettings: View {
                 TextField("Microphone label", text: $settings.micSourceName, prompt: Text("Microphone"))
                     .textFieldStyle(.roundedBorder)
                     .foregroundStyle(.primary)
-                    .frame(width: 160)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 TextField("System Audio label", text: $settings.systemSourceName, prompt: Text("System Audio"))
                     .textFieldStyle(.roundedBorder)
                     .foregroundStyle(.primary)
-                    .frame(width: 160)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
             } header: {
                 Label("Split Audio Labels", systemImage: "tag")
                     .font(.headline)
