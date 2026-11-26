@@ -60,6 +60,8 @@ private struct SidebarSearchField: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
+        .contentShape(Rectangle())
+        .onTapGesture { isFocused.wrappedValue = true }
         .bmSurface(.chromeBlock)
     }
 }
