@@ -53,7 +53,11 @@ struct GeneralSettings: View {
     @State private var meetingCount: Int?
     @State private var storageBytes: Int64?
     @State private var unfinishedFolders: [RecordingFolderInfo] = []
-    
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
+
     var body: some View {
         Form {
             Section {
@@ -76,9 +80,9 @@ struct GeneralSettings: View {
                         TextField("Custom format pattern", text: $settings.customDateFormat)
                             .textFieldStyle(.roundedBorder)
                         
-                        Text("ℹ️ Use DateFormatter patterns (d=day, M=month, y=year, H=hour, m=minute)")
+                        Label("Use DateFormatter patterns (d=day, M=month, y=year, H=hour, m=minute)", systemImage: "info.circle")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.color(.caption))
                     }
                 }
 
@@ -216,95 +220,66 @@ struct TranscriptionSettings: View {
     @State private var showLanguageSheet = false
     @State private var showModelSheet = false
     @State private var activeDownloadErrorMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                visibleLanguagesSection
-                modelsSection
+        Form {
+            visibleLanguagesSection
+            modelsSection
 
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Default model")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Picker("Default model", selection: $settings.defaultTranscriptionModelID) {
-                                ForEach(modelManager.transcriptionModels.filter { modelManager.isInstalled($0.id) }) { model in
-                                    Text(model.displayName).tag(model.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Default language")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Picker("Default language", selection: $settings.transcriptionLanguage) {
-                                ForEach(AppSettings.TranscriptionLanguage.allCases) { language in
-                                    Text(language.displayName).tag(language)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                        }
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Split Audio Labels")
-                            Spacer()
-                        }
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Microphone label")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Microphone", text: $settings.micSourceName)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("System Audio label")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("System Audio", text: $settings.systemSourceName)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Unload model from memory after transcription")
-                            Spacer()
-                            Toggle("", isOn: $settings.unloadModelAfterTranscription)
-                                .toggleStyle(.switch)
-                                .labelsHidden()
-                        }
-                        Text("Reduces RAM usage, especially with large models. May increase startup time for the next transcription.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("This affects memory only. Downloaded models remain on disk and do not need to be re-downloaded.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            Section {
+                Picker("Default model", selection: $settings.defaultTranscriptionModelID) {
+                    ForEach(modelManager.transcriptionModels.filter { modelManager.isInstalled($0.id) }) { model in
+                        Text(model.displayName).tag(model.id)
                     }
                 }
-                .padding(10)
-                .background(Color.gray.opacity(0.06))
-                .cornerRadius(10)
+                .pickerStyle(.menu)
 
+                Picker("Default language", selection: $settings.transcriptionLanguage) {
+                    ForEach(AppSettings.TranscriptionLanguage.allCases) { language in
+                        Text(language.displayName).tag(language)
+                    }
+                }
+                .pickerStyle(.menu)
+            } header: {
+                Label("Defaults", systemImage: "slider.horizontal.3")
+                    .font(.headline)
             }
-            .padding()
+
+            Section {
+                TextField("Microphone label", text: $settings.micSourceName, prompt: Text("Microphone"))
+                TextField("System Audio label", text: $settings.systemSourceName, prompt: Text("System Audio"))
+            } header: {
+                Label("Split Audio Labels", systemImage: "tag")
+                    .font(.headline)
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Unload model from memory after transcription", isOn: $settings.unloadModelAfterTranscription)
+                    Text("Reduces RAM usage, especially with large models. May increase startup time for the next transcription.")
+                        .font(.caption)
+                        .foregroundStyle(theme.color(.caption))
+                    Text("This affects memory only. Downloaded models remain on disk and do not need to be re-downloaded.")
+                        .font(.caption)
+                        .foregroundStyle(theme.color(.caption))
+                }
+            } header: {
+                Label("Memory", systemImage: "memorychip")
+                    .font(.headline)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .formStyle(.grouped)
+        .padding()
+        .sheet(isPresented: $showModelSheet) {
+            modelManagementSheet
+        }
+        .sheet(isPresented: $showLanguageSheet) {
+            languageManagementSheet
+        }
         .onAppear {
             modelManager.refreshInstalledTranscriptionModelsFromDisk()
         }
@@ -312,27 +287,18 @@ struct TranscriptionSettings: View {
 
     @ViewBuilder
     private var modelsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Transcription Models", systemImage: "waveform.and.mic")
-                .font(.headline)
-
+        Section {
             HStack {
                 Text(installedModelsPreview)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
                 Spacer()
                 Button("Manage…") {
                     showModelSheet = true
                 }
-                .buttonStyle(.bordered)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.gray.opacity(0.06))
-            .cornerRadius(10)
-        }
-        .sheet(isPresented: $showModelSheet) {
-            modelManagementSheet
+        } header: {
+            Label("Transcription Models", systemImage: "waveform.and.mic")
+                .font(.headline)
         }
     }
 
@@ -397,31 +363,20 @@ struct TranscriptionSettings: View {
 
     @ViewBuilder
     private var visibleLanguagesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Visible Languages", systemImage: "globe")
-                .font(.headline)
-
-            Text("Choose which languages appear in the transcription picker for each recording.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+        Section {
             HStack {
                 Text(visibleLanguagesPreview)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
                 Spacer()
                 Button("Manage…") {
                     showLanguageSheet = true
                 }
-                .buttonStyle(.bordered)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.gray.opacity(0.06))
-            .cornerRadius(10)
-        }
-        .sheet(isPresented: $showLanguageSheet) {
-            languageManagementSheet
+        } header: {
+            Label("Visible Languages", systemImage: "globe")
+                .font(.headline)
+        } footer: {
+            Text("Choose which languages appear in the transcription picker for each recording.")
         }
     }
 
@@ -513,7 +468,7 @@ struct TranscriptionSettings: View {
             if !modelManager.isDownloading(model.id) && modelManager.isInstalled(model.id) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(theme.color(.success))
             }
 
             Text(model.displayName)
@@ -549,7 +504,7 @@ struct TranscriptionSettings: View {
                                 modelManager.removeTranscriptionModel(model.id, fallbackDefault: settings.defaultTranscriptionModelID)
                             }
                             .buttonStyle(.bordered)
-                            .tint(.red)
+                            .tint(theme.color(.record))
                             .disabled(true)
                             .help("You can't remove the last installed model")
 
@@ -594,7 +549,7 @@ struct TranscriptionSettings: View {
                             modelManager.removeTranscriptionModel(model.id, fallbackDefault: settings.defaultTranscriptionModelID)
                         }
                         .buttonStyle(.bordered)
-                        .tint(.red)
+                        .tint(theme.color(.record))
                     }
                 } else {
                     Button("Download") {
@@ -606,8 +561,7 @@ struct TranscriptionSettings: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.gray.opacity(0.06))
-        .cornerRadius(10)
+        .bmSurface(.contentBlock)
     }
 
     private func diskInfoLabel(for model: AIModelDescriptor) -> String {
@@ -626,6 +580,10 @@ struct AboutSettings: View {
     @State private var planManager = PlanManager.shared
     @EnvironmentObject private var updateChecker: UpdateCheckerService
     @EnvironmentObject private var appDelegate: AppDelegate
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
 
     private static let repositoryURL = "https://github.com/ninilich/boring-meeting"
     static let sourceCodeURL = URL(string: repositoryURL)!
@@ -655,117 +613,58 @@ struct AboutSettings: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                ZStack {
-                    RadialGradient(
-                        colors: [Color.accentColor.opacity(0.18), Color.clear],
-                        center: .center,
-                        startRadius: 20,
-                        endRadius: 80
-                    )
-                    .frame(width: 160, height: 160)
+        Form {
+            Section {
+                VStack(spacing: 10) {
+                    ZStack {
+                        RadialGradient(
+                            colors: [Color.accentColor.opacity(0.18), Color.clear],
+                            center: .center,
+                            startRadius: 20,
+                            endRadius: 80
+                        )
+                        .frame(width: 160, height: 160)
 
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 72, height: 72)
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 72, height: 72)
+                    }
+
+                    Text("BoringMeeting")
+                        .font(.title2)
+                        .fontWeight(.semibold)
+
+                    Text("Version \(version)")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.color(.caption))
+
+                    Text("BoringMeeting — \(planManager.currentTier.marketingDescriptor).")
+                        .font(.callout)
+                        .foregroundStyle(theme.color(.caption))
+                        .multilineTextAlignment(.center)
                 }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
 
-                Text("BoringMeeting")
-                    .font(.title2)
-                    .fontWeight(.semibold)
+            Section {
+                updatesRows
 
-                Text("Version \(version)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Text("BoringMeeting — \(planManager.currentTier.marketingDescriptor).")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Updates")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-
-                        Spacer()
-
-                        Button("Check for updates") {
-                            Task {
-                                await updateChecker.checkForUpdatesManually()
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(updateChecker.manualCheckState == .checking)
-                    }
-
-                    if let knownVersion = updateChecker.knownUpdateVersion {
-                        if updateChecker.knownUpdateSource == .gitHub {
-                            Text(UpdateMessages.openSourceUpdate(version: knownVersion))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Text(UpdateMessages.openSourceUpdateNote)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Button(UpdateMessages.openReleasePageButton) {
-                                if let url = updateChecker.knownUpdateURL {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(updateChecker.knownUpdateURL == nil)
-                        } else {
-                            Text(UpdateMessages.appStoreUpdate(version: knownVersion))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Button(UpdateMessages.openInAppStoreButton) {
-                                if let url = updateChecker.knownUpdateURL {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(updateChecker.knownUpdateURL == nil)
-                        }
-                    }
-
-                    if let updateStatusText {
-                        Text(updateStatusText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Divider()
-
-                    Button("Versions history") {
-                        appDelegate.openVersionsHistory()
-                    }
-                    .buttonStyle(.link)
+                Button("Versions history") {
+                    appDelegate.openVersionsHistory()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 360, alignment: .leading)
-                .background(Color.gray.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.gray.opacity(0.12), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .buttonStyle(.link)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Open source")
-                        .font(.caption)
+                        .font(.subheadline)
                         .fontWeight(.semibold)
 
                     Text("BoringMeeting is free and open source (GPL-3.0).")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.color(.caption))
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 14) {
@@ -780,47 +679,87 @@ struct AboutSettings: View {
 
                     Text(UpdateMessages.openSourceDataNote)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.color(.caption))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 360, alignment: .leading)
-                .background(Color.gray.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.gray.opacity(0.12), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Anonymous usage analytics")
-                        .font(.caption)
+                        .font(.subheadline)
                         .fontWeight(.semibold)
-                        .foregroundStyle(.primary)
 
                     Text("BoringMeeting sends one anonymous daily usage ping while the app is open. No personal data or recordings are collected, and IP addresses are not stored.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.color(.caption))
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("Uses a truncated, irreversible device hash for daily active device counts only.")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.color(.caption))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 360, alignment: .leading)
-                .background(Color.gray.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.gray.opacity(0.12), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .frame(maxWidth: .infinity)
-            .padding()
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    @ViewBuilder
+    private var updatesRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Updates")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+
+                Spacer()
+
+                Button("Check for updates") {
+                    Task {
+                        await updateChecker.checkForUpdatesManually()
+                    }
+                }
+                .disabled(updateChecker.manualCheckState == .checking)
+            }
+
+            if let knownVersion = updateChecker.knownUpdateVersion {
+                if updateChecker.knownUpdateSource == .gitHub {
+                    Text(UpdateMessages.openSourceUpdate(version: knownVersion))
+                        .font(.caption)
+                        .foregroundStyle(theme.color(.caption))
+
+                    Text(UpdateMessages.openSourceUpdateNote)
+                        .font(.caption2)
+                        .foregroundStyle(theme.color(.caption))
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Button(UpdateMessages.openReleasePageButton) {
+                        if let url = updateChecker.knownUpdateURL {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(updateChecker.knownUpdateURL == nil)
+                } else {
+                    Text(UpdateMessages.appStoreUpdate(version: knownVersion))
+                        .font(.caption)
+                        .foregroundStyle(theme.color(.caption))
+
+                    Button(UpdateMessages.openInAppStoreButton) {
+                        if let url = updateChecker.knownUpdateURL {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(updateChecker.knownUpdateURL == nil)
+                }
+            }
+
+            if let updateStatusText {
+                Text(updateStatusText)
+                    .font(.caption)
+                    .foregroundStyle(theme.color(.caption))
+            }
         }
     }
 }

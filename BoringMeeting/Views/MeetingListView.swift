@@ -349,7 +349,7 @@ struct MeetingListView: View {
                     appDelegate.refreshPermissionStatus()
                 }
                 .buttonStyle(.bordered)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.color(.caption))
                 .frame(width: 58)
             }
         }
