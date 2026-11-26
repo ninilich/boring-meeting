@@ -380,11 +380,11 @@ struct MeetingListView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(step.color.opacity(0.15))
+                            .fill(stepColor(step).opacity(0.15))
                             .frame(width: 36, height: 36)
                         Image(systemName: step.icon)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(step.color)
+                            .foregroundStyle(stepColor(step))
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(step.title)
@@ -402,9 +402,19 @@ struct MeetingListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private enum Tone { case record, accent, success }
+
+    private func stepColor(_ step: OnboardingStep) -> Color {
+        switch step.tone {
+        case .record: return theme.color(.record)
+        case .accent: return Color.accentColor
+        case .success: return theme.color(.success)
+        }
+    }
+
     private struct OnboardingStep {
         let icon: String
-        let color: Color
+        let tone: Tone
         let title: String
         let description: String
     }
@@ -412,19 +422,19 @@ struct MeetingListView: View {
     private let onboardingSteps: [OnboardingStep] = [
         OnboardingStep(
             icon: "mic.fill",
-            color: .red,
+            tone: .record,
             title: "Record",
             description: "Capture any meeting privately on your Mac"
         ),
         OnboardingStep(
             icon: "waveform",
-            color: .blue,
+            tone: .accent,
             title: "Transcribe",
             description: "Local AI — no data leaves your device"
         ),
         OnboardingStep(
             icon: "doc.text",
-            color: .green,
+            tone: .success,
             title: "Read & Copy",
             description: "Full transcript ready in minutes"
         )
@@ -438,11 +448,11 @@ struct MeetingListView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(step.color.opacity(0.15))
+                                .fill(stepColor(step).opacity(0.15))
                                 .frame(width: 36, height: 36)
                             Image(systemName: step.icon)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(step.color)
+                                .foregroundStyle(stepColor(step))
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(step.title)

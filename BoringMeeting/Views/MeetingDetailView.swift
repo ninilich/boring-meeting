@@ -14,6 +14,8 @@ struct MeetingDetailView: View {
     @EnvironmentObject private var transcriptionManager: TranscriptionManager
     @ObservedObject private var settings = AppSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     
     @StateObject private var audioPlayer = AudioPlayerManager()
     @State private var selectedTranscriptionModelID = AppSettings.shared.defaultTranscriptionModelID
@@ -25,6 +27,10 @@ struct MeetingDetailView: View {
     @State private var showTrimSheet = false
 
     private static let defaultLanguageSelectionRaw = "__default__"
+
+    private var theme: Theme {
+        Theme(scheme: colorScheme, increaseContrast: colorSchemeContrast == .increased)
+    }
     
     private func saveContext() {
         do { try modelContext.save() }
@@ -120,7 +126,7 @@ struct MeetingDetailView: View {
     private var recordingBanner: some View {
         HStack {
             Image(systemName: "record.circle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(theme.color(.record))
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .accessibilityHidden(true)
             Text("Recording in progress...")
@@ -133,12 +139,7 @@ struct MeetingDetailView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Recording in progress, \(appDelegate.recordingDuration.formattedTime())")
         .padding()
-        .background(
-            LinearGradient(
-                colors: [Color.red.opacity(0.18), Color.red.opacity(0.04)],
-                startPoint: .leading, endPoint: .trailing
-            )
-        )
+        .bmSurface(.banner)
     }
     
     // MARK: - Transcript Header (fixed top portion)
@@ -150,7 +151,7 @@ struct MeetingDetailView: View {
             if let transcriptionActionError {
                 Label(transcriptionActionError, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.color(.warning))
             }
 
             if !isTranscriptionSelectionLocked && !modelManager.isInstalled(selectedTranscriptionModelID) {
@@ -179,7 +180,7 @@ struct MeetingDetailView: View {
                         Label("Start Transcription", systemImage: "waveform")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color.blue.opacity(0.8))
+                    .tint(Color.accentColor)
                     .disabled(!canStartTranscription)
                     if transcriptionManager.isCaptureBusy {
                         Text("Available after the recording ends.")
@@ -222,12 +223,12 @@ struct MeetingDetailView: View {
                 VStack(spacing: 16) {
                     HStack(spacing: 8) {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.color(.record))
                         Text("Transcription failed:")
                             .foregroundStyle(.secondary)
                         if let error = meeting.transcriptionError {
                             Text(error)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(theme.color(.record))
                         }
                     }
 
@@ -255,7 +256,7 @@ struct MeetingDetailView: View {
                             showDeleteTranscriptAlert = true
                         }
                         .buttonStyle(.bordered)
-                        .tint(.red)
+                        .tint(theme.color(.record))
                         .disabled(transcriptionManager.isRunning(for: meeting.id))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -264,11 +265,8 @@ struct MeetingDetailView: View {
                         TextEditor(text: .constant(meeting.transcript))
                             .font(.body)
                             .scrollContentBackground(.hidden)
-                            .cornerRadius(8)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.gray.opacity(0.15), lineWidth: 1)
-                            )
+                            // Opaque system text background, never material (spec 5.2).
+                            .bmSurface(.readingPane)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         HStack {
@@ -291,7 +289,7 @@ struct MeetingDetailView: View {
                                 )
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(transcriptCopied ? .green : Color.blue.opacity(0.8))
+                            .tint(transcriptCopied ? theme.color(.success) : Color.accentColor)
 
                             Spacer()
 
@@ -299,7 +297,7 @@ struct MeetingDetailView: View {
                                 showDeleteTranscriptAlert = true
                             }
                             .buttonStyle(.bordered)
-                            .tint(.red)
+                            .tint(theme.color(.record))
                             .disabled(transcriptionManager.isRunning(for: meeting.id))
                         }
                         .padding(.bottom, 4)
@@ -343,7 +341,7 @@ struct MeetingDetailView: View {
             if let loadError = audioPlayer.loadError {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(theme.color(.warning))
                     Text(loadError)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -398,8 +396,7 @@ struct MeetingDetailView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color.gray.opacity(0.05))
-        .cornerRadius(12)
+        .bmSurface(.contentBlock)
     }
     
     // MARK: - Actions
@@ -653,8 +650,13 @@ struct MeetingDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             if modelManager.isDownloading(selectedTranscriptionModelID)
             || modelManager.progress(for: selectedTranscriptionModelID) > 0 {
-                Label("Downloading model...", systemImage: "arrow.down.circle")
-                    .font(.callout)
+                Label {
+                    Text("Downloading model...")
+                } icon: {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundStyle(theme.color(.warning))
+                }
+                .font(.callout)
 
                 ProgressView(value: modelManager.progress(for: selectedTranscriptionModelID))
                     .frame(maxWidth: 300)
@@ -664,8 +666,13 @@ struct MeetingDetailView: View {
                     .foregroundStyle(.secondary)
             } else {
                 HStack {
-                    Label("Model not downloaded", systemImage: "arrow.down.circle")
-                        .font(.callout)
+                    Label {
+                        Text("Model not downloaded")
+                    } icon: {
+                        Image(systemName: "arrow.down.circle")
+                            .foregroundStyle(theme.color(.warning))
+                    }
+                    .font(.callout)
 
                     Spacer()
 
@@ -679,8 +686,7 @@ struct MeetingDetailView: View {
             }
         }
         .padding(10)
-        .background(Color.orange.opacity(0.08))
-        .cornerRadius(10)
+        .bmSurface(.contentBlock)
     }
     
     private func startTranscription() {
