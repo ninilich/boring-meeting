@@ -4,6 +4,11 @@ struct CLIAPISection: View {
     @ObservedObject var settings: AppSettings
     let appDelegate: AppDelegate
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
+
     @State private var cliInstalled: Bool = false
     @State private var showHelp = false
     @State private var isInstallingCLI = false
@@ -27,7 +32,7 @@ struct CLIAPISection: View {
     }
 
     private var serverStatusColor: Color {
-        appDelegate.cliAPIServer.isRunning ? .green : .secondary
+        appDelegate.cliAPIServer.isRunning ? theme.color(.success) : .secondary
     }
 
     var body: some View {
@@ -71,7 +76,7 @@ struct CLIAPISection: View {
                         uninstallCLI()
                     }
                     .buttonStyle(.bordered)
-                    .tint(.red)
+                    .tint(theme.color(.record))
                     .disabled(isInstallingCLI)
                 } else {
                     Button("Install bmeeting CLI") {
@@ -118,8 +123,7 @@ struct CLIAPISection: View {
                             .font(.system(.callout, design: .monospaced))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.gray.opacity(0.12))
-                            .cornerRadius(6)
+                            .bmSurface(.codeChip)
                             .textSelection(.enabled)
                         Divider()
                         VStack(alignment: .leading, spacing: 4) {
