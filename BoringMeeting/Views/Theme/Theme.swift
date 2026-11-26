@@ -75,7 +75,17 @@ private struct BMSurfaceModifier: ViewModifier {
             .background(shape.fill(theme.fill(style.fill)))
             .overlay {
                 if style.borderPixels > 0 {
-                    shape.strokeBorder(theme.color(.hairline), lineWidth: style.borderPixels / max(displayScale, 1))
+                    let width = style.borderPixels / max(displayScale, 1)
+                    if kind == .banner {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            Rectangle().fill(theme.color(.hairline)).frame(height: width)
+                        }
+                        .allowsHitTesting(false)
+                    } else {
+                        shape.strokeBorder(theme.color(.hairline), lineWidth: width)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .clipShape(shape)
