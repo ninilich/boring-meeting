@@ -250,8 +250,13 @@ struct TranscriptionSettings: View {
             }
 
             Section {
+                // Rounded border so the fields read as editable inside the grouped form.
                 TextField("Microphone label", text: $settings.micSourceName, prompt: Text("Microphone"))
+                    .textFieldStyle(.roundedBorder)
+                    .foregroundStyle(.primary)
                 TextField("System Audio label", text: $settings.systemSourceName, prompt: Text("System Audio"))
+                    .textFieldStyle(.roundedBorder)
+                    .foregroundStyle(.primary)
             } header: {
                 Label("Split Audio Labels", systemImage: "tag")
                     .font(.headline)
@@ -657,7 +662,7 @@ struct AboutSettings: View {
                 }
                 .buttonStyle(.link)
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 8) {
                     Text("Open source")
                         .font(.subheadline)
                         .fontWeight(.semibold)
@@ -665,25 +670,41 @@ struct AboutSettings: View {
                     Text("BoringMeeting is free and open source (GPL-3.0).")
                         .font(.caption)
                         .foregroundStyle(theme.color(.caption))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 14) {
-                        Link("Source code", destination: AboutSettings.sourceCodeURL)
-                        Link("Report an issue", destination: AboutSettings.issuesURL)
-                        Link("Privacy policy", destination: AboutSettings.privacyPolicyURL)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 0) {
+                            Link("Source code", destination: AboutSettings.sourceCodeURL)
+                            Spacer(minLength: 12)
+                            Link("Report an issue", destination: AboutSettings.issuesURL)
+                            Spacer(minLength: 12)
+                            Link("Privacy policy", destination: AboutSettings.privacyPolicyURL)
+                            Spacer(minLength: 12)
+                            Link(UpdateMessages.openSourceReleasesLink, destination: UpdateEndpoints.releasesPageURL)
+                        }
+                        VStack(spacing: 6) {
+                            HStack(spacing: 0) {
+                                Link("Source code", destination: AboutSettings.sourceCodeURL)
+                                Spacer(minLength: 12)
+                                Link("Report an issue", destination: AboutSettings.issuesURL)
+                                Spacer(minLength: 12)
+                                Link("Privacy policy", destination: AboutSettings.privacyPolicyURL)
+                            }
+                            Link(UpdateMessages.openSourceReleasesLink, destination: UpdateEndpoints.releasesPageURL)
+                        }
                     }
                     .font(.caption)
-
-                    Link(UpdateMessages.openSourceReleasesLink, destination: UpdateEndpoints.releasesPageURL)
-                        .font(.caption)
 
                     Text(UpdateMessages.openSourceDataNote)
                         .font(.caption2)
                         .foregroundStyle(theme.color(.caption))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity)
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(spacing: 6) {
                     Text("Anonymous usage analytics")
                         .font(.subheadline)
                         .fontWeight(.semibold)
@@ -691,13 +712,16 @@ struct AboutSettings: View {
                     Text("BoringMeeting sends one anonymous daily usage ping while the app is open. No personal data or recordings are collected, and IP addresses are not stored.")
                         .font(.caption)
                         .foregroundStyle(theme.color(.caption))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("Uses a truncated, irreversible device hash for daily active device counts only.")
                         .font(.caption2)
                         .foregroundStyle(theme.color(.caption))
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
         .formStyle(.grouped)

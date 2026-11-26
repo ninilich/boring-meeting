@@ -218,7 +218,8 @@ struct MeetingListView: View {
                 }
                 .help("Open Settings")
             }
-            ToolbarItem(placement: .navigation) {
+            // Sidebar column toolbar region (top of the sidebar); the gear stays where it was.
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     appDelegate.enterCompactMode()
                 } label: {
