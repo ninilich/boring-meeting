@@ -81,9 +81,10 @@ final class CompactShellView: NSView {
     }
 
     /// Re-applies shape, material and colors. Call after every size, scale, appearance or setting change.
-    func apply(size: CGSize, cornerRadius: CGFloat, appearance: CompactAppearance, increaseContrast: Bool,
-               backingScale: CGFloat) {
-        let theme = CompactTheme(scheme: isDarkAppearance ? .dark : .light, increaseContrast: increaseContrast)
+    /// `fill` is the resolved capsule fill for the current state (idle is faintly green, spec 2.7).
+    func apply(size: CGSize, cornerRadius: CGFloat, appearance: CompactAppearance, fill: CompactCapsuleFill,
+               increaseContrast: Bool, reduceMotion: Bool, backingScale: CGFloat) {
+        let theme = Theme(scheme: isDarkAppearance ? .dark : .light, increaseContrast: increaseContrast)
         effectView.isHidden = !appearance.usesMaterial
         solidView.isHidden = appearance.usesMaterial
         tintView.isHidden = !appearance.usesMaterial
@@ -91,15 +92,41 @@ final class CompactShellView: NSView {
 
         let borderWidth = appearance.borderPixels / max(backingScale, 1)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            solidView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            tintView.layer?.backgroundColor = NSColor(theme.tint).cgColor
-            borderView.layer?.borderColor = NSColor(theme.border).cgColor
+            let tintColor: NSColor, solidColor: NSColor
+            switch fill {
+            case .materialTint(let token):
+                tintColor = NSColor(theme.color(token))
+                solidColor = .windowBackgroundColor
+            case .opaqueToken(let token):
+                tintColor = NSColor(theme.color(.tint))
+                solidColor = NSColor(theme.color(token))
+            case .opaqueSystem(let system):
+                tintColor = NSColor(theme.color(.tint))
+                solidColor = Theme.nsColor(system)
+            }
+            setBackground(tintColor.cgColor, of: tintView, animated: !reduceMotion)
+            setBackground(solidColor.cgColor, of: solidView, animated: !reduceMotion)
+            borderView.layer?.borderColor = NSColor(theme.color(.hairline)).cgColor
         }
         for v in [solidView, tintView, borderView] {
             v.layer?.cornerRadius = cornerRadius
             v.layer?.cornerCurve = .continuous
         }
         borderView.layer?.borderWidth = borderWidth
+    }
+
+    /// Sets a layer color; a changed color cross-fades over 0.2 s unless Reduce Motion is on (or the view is offscreen).
+    private func setBackground(_ color: CGColor, of view: NSView, animated: Bool) {
+        guard let layer = view.layer else { return }
+        let old = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+        layer.backgroundColor = color
+        guard animated, window != nil, !view.isHidden, let old, old != color else { return }
+        let fade = CABasicAnimation(keyPath: "backgroundColor")
+        fade.fromValue = old
+        fade.toValue = color
+        fade.duration = 0.2
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "capsuleFill")
     }
 
     /// Stretchable capsule: the caps stay round, the middle stretches.

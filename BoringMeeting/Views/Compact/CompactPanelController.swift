@@ -230,8 +230,11 @@ final class CompactPanelController {
         let appearance = CompactAppearance.resolve(model.state, reduceMotion: flags.reduceMotion,
                                                    reduceTransparency: flags.reduceTransparency,
                                                    increaseContrast: flags.increaseContrast)
+        let fill = CompactCapsuleFill.resolve(state: model.state, reduceTransparency: flags.reduceTransparency,
+                                              increaseContrast: flags.increaseContrast)
         shell.apply(size: snappedSize(metrics), cornerRadius: snappedSize(metrics).height / 2,
-                    appearance: appearance, increaseContrast: flags.increaseContrast, backingScale: backingScale)
+                    appearance: appearance, fill: fill, increaseContrast: flags.increaseContrast,
+                    reduceMotion: flags.reduceMotion, backingScale: backingScale)
         panel.invalidateShadow()
     }
 

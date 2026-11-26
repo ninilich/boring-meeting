@@ -60,7 +60,7 @@ struct CompactRecorderView: View {
         }
         .frame(width: row.panelWidth, height: height)
         .modifier(ChromeModifier(enabled: showsChrome,
-                                 background: placeholderBackground(appearance: appearance, theme: theme),
+                                 background: placeholderBackground(appearance: appearance, theme: theme, flags: f),
                                  border: theme.border, borderWidth: border))
         // Pinned: type scales only through `metrics`, never with Dynamic Type.
         .dynamicTypeSize(.large)
@@ -73,11 +73,18 @@ struct CompactRecorderView: View {
     /// PLACEHOLDER (S4 replaces this): the real panel uses an NSVisualEffectView with a capsule mask behind this
     /// view. Here `Material` stands in, or an opaque color with Reduce Transparency.
     @ViewBuilder
-    private func placeholderBackground(appearance: CompactAppearance, theme: CompactTheme) -> some View {
-        if appearance.usesMaterial {
-            ZStack { Capsule().fill(.regularMaterial); Capsule().fill(theme.tint) }
-        } else {
-            Capsule().fill(Color(nsColor: .windowBackgroundColor))
+    private func placeholderBackground(appearance: CompactAppearance, theme: CompactTheme,
+                                       flags: CompactAccessibilityFlags) -> some View {
+        let shared = Theme(scheme: colorScheme, increaseContrast: flags.increaseContrast)
+        let fill = CompactCapsuleFill.resolve(state: state, reduceTransparency: flags.reduceTransparency,
+                                              increaseContrast: flags.increaseContrast)
+        switch fill {
+        case .materialTint(let token):
+            ZStack { Capsule().fill(.regularMaterial); Capsule().fill(shared.color(token)) }
+        case .opaqueToken(let token):
+            Capsule().fill(shared.color(token))
+        case .opaqueSystem(let system):
+            Capsule().fill(shared.color(system))
         }
     }
 
@@ -231,6 +238,12 @@ private struct CompactPreviewGrid: View {
 #Preview("Dark 2.0") { CompactPreviewGrid(scale: 2.0, scheme: .dark) }
 #Preview("Light 3.0") { CompactPreviewGrid(scale: 3.0, scheme: .light) }
 #Preview("Dark 3.0") { CompactPreviewGrid(scale: 3.0, scheme: .dark) }
+#Preview("Increase Contrast, Light") {
+    CompactPreviewGrid(scale: 1.0, scheme: .light, flags: CompactAccessibilityFlags(increaseContrast: true))
+}
+#Preview("Reduce Transparency, Dark") {
+    CompactPreviewGrid(scale: 1.0, scheme: .dark, flags: CompactAccessibilityFlags(reduceTransparency: true))
+}
 #Preview("Reduce Motion + Transparency, Light") {
     CompactPreviewGrid(scale: 1.0, scheme: .light,
                        flags: CompactAccessibilityFlags(reduceMotion: true, reduceTransparency: true))

@@ -1,34 +1,24 @@
 import SwiftUI
 
-/// Semantic color tokens of the compact recorder (spec 4.3). Light/dark resolved from `ColorScheme`.
+/// Semantic color tokens of the compact recorder (spec 4.3). Thin wrapper over the shared `Theme` (same values).
 struct CompactTheme {
     let scheme: ColorScheme
     let increaseContrast: Bool
 
-    var record: Color { Color(nsColor: .systemRed) }
-    var neutral: Color { Color(nsColor: .systemGray) }
-    var warning: Color { Color(nsColor: .systemOrange) }
-    var buttonFill: Color {
-        scheme == .dark ? Color(red: 0x2C / 255, green: 0x2C / 255, blue: 0x2E / 255).opacity(0.92)
-                        : Color.white.opacity(0.92)
-    }
-    var ring: Color {
-        if increaseContrast { return Color(nsColor: .labelColor).opacity(0.6) }
-        return scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.14)
-    }
-    var tint: Color { scheme == .dark ? Color.black.opacity(0.25) : Color.white.opacity(0.35) }
-    var border: Color {
-        if increaseContrast { return Color(nsColor: .labelColor).opacity(0.5) }
-        return scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.12)
-    }
-    var text: Color { Color(nsColor: .labelColor) }
-    var caption: Color { Color(nsColor: increaseContrast ? .labelColor : .secondaryLabelColor) }
-    var meterOn: Color { Color(nsColor: .systemGreen) }
-    var meterOff: Color { Color(nsColor: increaseContrast ? .tertiaryLabelColor : .quaternaryLabelColor) }
-    func chip(hover: Bool) -> Color {
-        if scheme == .dark { return Color.white.opacity(hover ? 0.20 : 0.12) }
-        return Color.black.opacity(hover ? 0.12 : 0.07)
-    }
+    private var theme: Theme { Theme(scheme: scheme, increaseContrast: increaseContrast) }
+
+    var record: Color { theme.color(.record) }
+    var neutral: Color { theme.color(.neutral) }
+    var warning: Color { theme.color(.warning) }
+    var buttonFill: Color { theme.color(.buttonFill) }
+    var ring: Color { theme.color(.ring) }
+    var tint: Color { theme.color(.tint) }
+    var border: Color { theme.color(.hairline) }
+    var text: Color { theme.color(.text) }
+    var caption: Color { theme.color(.caption) }
+    var meterOn: Color { theme.color(.success) }
+    var meterOff: Color { theme.color(.meterOff) }
+    func chip(hover: Bool) -> Color { theme.color(hover ? .chipHover : .chip) }
 }
 
 /// Round record/stop button (spec 4.2). Pure presentation: no knowledge of recording managers.
