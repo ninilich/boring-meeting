@@ -7,6 +7,10 @@ struct TrimRangeSlider: View {
     let currentTime: TimeInterval
     let onSeek: (TimeInterval) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
+
     @State private var dragTarget: DragTarget? = nil
 
     private enum DragTarget { case start, end, seek }
@@ -26,7 +30,7 @@ struct TrimRangeSlider: View {
             ZStack(alignment: .leading) {
                 // Background track
                 Capsule()
-                    .fill(Color.secondary.opacity(0.2))
+                    .fill(theme.color(.meterOff))
                     .frame(height: trackHeight)
                     .frame(maxHeight: .infinity)
 
@@ -39,7 +43,7 @@ struct TrimRangeSlider: View {
 
                 // Playhead
                 Capsule()
-                    .fill(Color.primary.opacity(0.8))
+                    .fill(theme.color(.text).opacity(0.8))
                     .frame(width: 2, height: handleHeight - 4)
                     .offset(x: headX - 1)
 

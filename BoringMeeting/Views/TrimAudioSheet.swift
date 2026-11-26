@@ -6,6 +6,10 @@ struct TrimAudioSheet: View {
     let totalDuration: TimeInterval
     let onTrimComplete: (TimeInterval, Int64) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
+
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayerManager()
 
@@ -22,18 +26,14 @@ struct TrimAudioSheet: View {
             Text("Trim Recording")
                 .font(.title2).bold()
 
-            Divider()
-
             playerSection
-
-            Divider()
 
             markerInfoRow
 
             if let error = trimError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.color(.warning))
             }
 
             HStack {
@@ -105,7 +105,7 @@ struct TrimAudioSheet: View {
 
                 Text("\(player.currentTime.formattedTime()) / \(player.duration.formattedTime())")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
                     .monospacedDigit()
                     .fixedSize()
             }
@@ -139,15 +139,15 @@ struct TrimAudioSheet: View {
 
                 Text(trimStart.formattedTime())
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
 
                 Image(systemName: "arrow.left.and.right")
                     .font(.caption2)
-                    .foregroundStyle(Color.secondary.opacity(0.5))
+                    .foregroundStyle(theme.color(.meterOff))
 
                 Text(trimEnd.formattedTime())
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
 
                 Spacer()
 
@@ -162,7 +162,7 @@ struct TrimAudioSheet: View {
 
             Text("Keeping \(newDuration.formattedTime()) of \(totalDuration.formattedTime())")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.color(.caption))
                 .frame(maxWidth: .infinity, alignment: .center)
         }
     }

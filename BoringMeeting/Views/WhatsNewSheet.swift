@@ -5,6 +5,10 @@ struct WhatsNewSheet: View {
     @Binding var dontShowAgain: Bool
     let onContinue: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
@@ -37,11 +41,12 @@ struct WhatsNewSheet: View {
             if let details = release.details, !details.isEmpty {
                 Text(details)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.color(.caption))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
+                .overlay(theme.color(BMRole.separator))
 
             Toggle("Do not show again for this version", isOn: $dontShowAgain)
 
