@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Main-window Start/Stop control (spec 2, layout S). The whole 84 pt rounded rectangle is ONE button; the
+/// Main-window Start/Stop control (spec 2, layout S). The whole 72 pt rounded rectangle is ONE button; the
 /// device warning is a sibling column outside its hit area and only shown while recording.
 /// Pure presentation: no knowledge of recording managers.
 struct StartStopButton: View {

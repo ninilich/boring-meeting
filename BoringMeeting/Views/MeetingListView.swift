@@ -3,6 +3,67 @@ import Combine
 import SwiftData
 import StoreKit
 
+/// Applies the system sidebar search (controls at the bottom) or nothing (controls at the top, own field is used).
+private struct SidebarSearchModifier: ViewModifier {
+    let useSystemSearch: Bool
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if useSystemSearch {
+            content
+                .searchable(text: $text, placement: .sidebar, prompt: "Search recordings")
+                .searchFocused(isFocused)
+        } else {
+            content
+                .background {
+                    // The system field provides Cmd-F itself; with the own field we wire it explicitly.
+                    Button("Search Recordings") { isFocused.wrappedValue = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        }
+    }
+}
+
+/// Plain rounded search field styled with the shared surface fill.
+private struct SidebarSearchField: View {
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("", text: $text, prompt: Text("Search recordings"))
+                .textFieldStyle(.plain)
+                .focused(isFocused)
+                .accessibilityLabel("Search recordings")
+                .onKeyPress(.escape, phases: .down) { _ in
+                    text = ""
+                    isFocused.wrappedValue = false
+                    return .handled
+                }
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .bmSurface(.chromeBlock)
+    }
+}
+
 /// Main view showing list of all recorded meetings
 struct MeetingListView: View {
     @Environment(\.modelContext) private var modelContext
@@ -34,8 +95,11 @@ struct MeetingListView: View {
             // Sidebar - List of recordings
             sidebarContent
                 .navigationSplitViewColumnWidth(min: 280, ideal: 280)
-                .searchable(text: $searchText, placement: .sidebar, prompt: "Search recordings")
-                .searchFocused($isSearchFocused)
+                .modifier(SidebarSearchModifier(
+                    useSystemSearch: settings.recordingPanelPosition != .top,
+                    text: $searchText,
+                    isFocused: $isSearchFocused
+                ))
         } detail: {
             // Detail view - Selected recording
             if selectedMeetingIDs.count > 1 {
@@ -125,6 +189,9 @@ struct MeetingListView: View {
                 controlsBlock
                     .padding(.top, 8)
                     .padding(.bottom, 10)
+                sidebarSearchField
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
                 Divider()
                 meetingsList
             } else {
@@ -156,6 +223,12 @@ struct MeetingListView: View {
             }
         }
         .frame(minWidth: 290, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Own search field used when the controls sit at the top (the system sidebar search can only live above them).
+    /// Shares `searchText` / `isSearchFocused` with the system field, so filtering is identical.
+    private var sidebarSearchField: some View {
+        SidebarSearchField(text: $searchText, isFocused: $isSearchFocused)
     }
 
     private var controlsBlock: some View {

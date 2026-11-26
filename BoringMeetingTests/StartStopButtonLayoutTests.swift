@@ -36,10 +36,10 @@ final class StartStopButtonLayoutTests: XCTestCase {
         }
     }
 
-    func testHeightAlways84() {
+    func testHeightAlways72() {
         for s in all {
             for w in [CGFloat(100), 249, 250, 270, 380, 500, 2000] {
-                XCTAssertEqual(resolve(s, w: w).height, 84, "\(s) \(w)")
+                XCTAssertEqual(resolve(s, w: w).height, 72, "\(s) \(w)")
             }
         }
     }
@@ -175,7 +175,7 @@ final class StartStopButtonLayoutTests: XCTestCase {
         for w in [CGFloat.nan, .infinity, -.infinity] {
             let l = resolve(recording, w: w)
             XCTAssertEqual(l.warning, .iconColumn, "w=\(w)")
-            XCTAssertEqual(l.height, 84, "w=\(w)")
+            XCTAssertEqual(l.height, 72, "w=\(w)")
         }
     }
 

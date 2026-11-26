@@ -5,7 +5,7 @@ nonisolated enum WarningPlacement: Equatable { case none, column(width: CGFloat)
 
 /// Pure layout/appearance resolver for the main window's Start/Stop button.
 nonisolated struct RecordControlLayout: Equatable {
-    static let height: CGFloat = 84
+    static let height: CGFloat = 72
     static let gap: CGFloat = 8
     static let iconColumnWidth: CGFloat = 28
     static let fallbackThreshold: CGFloat = 250
