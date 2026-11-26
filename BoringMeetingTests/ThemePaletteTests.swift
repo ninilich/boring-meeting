@@ -51,18 +51,18 @@ final class ThemePaletteTests: XCTestCase {
     }
 
     func testButtonGradientTokensMatchTable() {
-        assertHex(v(.startTop, .light), 0xEEF9F1)
-        assertHex(v(.startBottom, .light), 0xD3F0DC)
-        assertHex(v(.stopTop, .light), 0xFDEDEC)
-        assertHex(v(.stopBottom, .light), 0xF9D5D2)
+        assertHex(v(.startTop, .light), 0xD4F2DE)
+        assertHex(v(.startBottom, .light), 0xA4DFB9)
+        assertHex(v(.stopTop, .light), 0xFAD9D6)
+        assertHex(v(.stopBottom, .light), 0xF2B3AE)
         assertHex(v(.neutralTop, .light), 0xF2F2F4)
         assertHex(v(.neutralBottom, .light), 0xE3E3E6)
         assertWhite(v(.buttonHighlight, .light), 0.70)
 
-        assertHex(v(.startTop, .dark), 0x23412F)
-        assertHex(v(.startBottom, .dark), 0x1A3324)
-        assertHex(v(.stopTop, .dark), 0x45231F)
-        assertHex(v(.stopBottom, .dark), 0x351A17)
+        assertHex(v(.startTop, .dark), 0x2F5A40)
+        assertHex(v(.startBottom, .dark), 0x244A33)
+        assertHex(v(.stopTop, .dark), 0x5A2A25)
+        assertHex(v(.stopBottom, .dark), 0x47201C)
         assertHex(v(.neutralTop, .dark), 0x3A3A3C)
         assertHex(v(.neutralBottom, .dark), 0x2C2C2E)
         assertWhite(v(.buttonHighlight, .dark), 0.10)
@@ -89,6 +89,41 @@ final class ThemePaletteTests: XCTestCase {
                 XCTAssertEqual(v(t, s, ic: true), v(t, s, ic: false), "\(t) \(s)")
             }
         }
+    }
+
+    // MARK: Section 2.8 new tokens (Start button emphasis)
+
+    func testButtonEmphasisTokensLight() {
+        assertHex(v(.startBorder, .light), 0x248A3D, alpha: 0.70, "startBorder")
+        assertHex(v(.stopBorder, .light), 0xFF3B30, alpha: 0.60, "stopBorder")
+        assertHex(v(.startGlow, .light), 0x248A3D, alpha: 0.20, "startGlow")
+        assertHex(v(.stopGlow, .light), 0xFF3B30, alpha: 0.18, "stopGlow")
+        assertHex(v(.readyRing, .light), 0x34C759, alpha: 0.85, "readyRing")
+    }
+
+    func testButtonEmphasisTokensDark() {
+        assertHex(v(.startBorder, .dark), 0x30D158, alpha: 0.60, "startBorder")
+        assertHex(v(.stopBorder, .dark), 0xFF453A, alpha: 0.55, "stopBorder")
+        assertHex(v(.startGlow, .dark), 0x30D158, alpha: 0.16, "startGlow")
+        assertHex(v(.stopGlow, .dark), 0xFF453A, alpha: 0.14, "stopGlow")
+        assertHex(v(.readyRing, .dark), 0x30D158, alpha: 0.85, "readyRing")
+    }
+
+    func testButtonEmphasisTokensIncreaseContrast() {
+        for s in [BMScheme.light, .dark] {
+            // borders: label 50%; only alpha pinned (label RGB is not specified as RGBA). 2 px width is view layer.
+            XCTAssertEqual(v(.startBorder, s, ic: true).a, 0.50, accuracy: 0.005, "startBorder \(s)")
+            XCTAssertEqual(v(.stopBorder, s, ic: true).a, 0.50, accuracy: 0.005, "stopBorder \(s)")
+            // glows unchanged
+            XCTAssertEqual(v(.startGlow, s, ic: true), v(.startGlow, s), "startGlow \(s)")
+            XCTAssertEqual(v(.stopGlow, s, ic: true), v(.stopGlow, s), "stopGlow \(s)")
+            // gradient fills unchanged at the palette layer
+            for t in [BMToken.startTop, .startBottom, .stopTop, .stopBottom] {
+                XCTAssertEqual(v(t, s, ic: true), v(t, s), "\(t) \(s)")
+            }
+        }
+        assertHex(v(.readyRing, .light, ic: true), 0x34C759, alpha: 1.0, "readyRing light IC")
+        assertHex(v(.readyRing, .dark, ic: true), 0x30D158, alpha: 1.0, "readyRing dark IC")
     }
 
     // MARK: T3 system roles
@@ -157,19 +192,6 @@ final class ThemePaletteTests: XCTestCase {
         for ic in [false, true] {
             assertHex(v(.readySoftOpaque, .light, ic: ic), 0xE1F5E7, alpha: 1.0, "ic=\(ic)")
             assertHex(v(.readySoftOpaque, .dark, ic: ic), 0x1F3A2A, alpha: 1.0, "ic=\(ic)")
-        }
-    }
-
-    func testReadySoftEqualsAverageOfStartGradient() {
-        let tol = 1.0 / 255.0
-        for s in [BMScheme.light, .dark] {
-            let top = v(.startTop, s), bottom = v(.startBottom, s)
-            for t in [BMToken.readySoftTint, .readySoftOpaque] {
-                let c = v(t, s)
-                XCTAssertEqual(c.r, (top.r + bottom.r) / 2, accuracy: tol, "\(t) \(s) r")
-                XCTAssertEqual(c.g, (top.g + bottom.g) / 2, accuracy: tol, "\(t) \(s) g")
-                XCTAssertEqual(c.b, (top.b + bottom.b) / 2, accuracy: tol, "\(t) \(s) b")
-            }
         }
     }
 

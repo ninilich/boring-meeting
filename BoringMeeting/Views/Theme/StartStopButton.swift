@@ -28,7 +28,10 @@ struct StartStopButton: View {
     static let warningFull = "Do not switch microphone, headphones, or audio output during recording — this may stop recording."
 
     private static let cornerRadius: CGFloat = 16
-    private static let metrics = CompactMetrics(scale: 1)
+    /// Disc 44 pt (hit 48): the compact metrics scaled by 1.1 drive the ring/spinner/pulse geometry.
+    private static let metrics = CompactMetrics(scale: 1.1)
+    private static let disc: CGFloat = 44
+    private static let hit: CGFloat = 48
 
     private var flags: CompactAccessibilityFlags {
         accessibilityOverride ?? CompactAccessibilityFlags(reduceMotion: envReduceMotion,
@@ -66,7 +69,8 @@ struct StartStopButton: View {
         let ctheme = CompactTheme(scheme: colorScheme, increaseContrast: f.increaseContrast)
         return Button(action: action) {
             HStack(spacing: 12) {
-                disc(appearance: appearance, theme: ctheme, reduceMotion: f.reduceMotion)
+                disc(appearance: appearance, theme: ctheme, readyRing: theme.color(.readyRing),
+                     reduceMotion: f.reduceMotion)
                 textColumn(theme: theme, flags: f)
                 Spacer(minLength: 0)
             }
@@ -74,8 +78,18 @@ struct StartStopButton: View {
             .padding(.trailing, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background {
-                shape.fill(theme.gradient(for: layout.surface, flat: layout.flatFill))
+                // Lift shadow on the background shape only (never on text); kept under Reduce Transparency
+                // and Increase Contrast. No shadow for the neutral (finishing) surface.
+                let dark = colorScheme == .dark
+                let fill = shape.fill(theme.gradient(for: layout.surface, flat: layout.flatFill))
                     .opacity(layout.fillOpacity)
+                if let glow = theme.glow(for: layout.surface) {
+                    fill
+                        .shadow(color: .black.opacity(dark ? 0.40 : 0.08), radius: 1, x: 0, y: 1)
+                        .shadow(color: glow, radius: 5, x: 0, y: dark ? 0 : 3)
+                } else {
+                    fill
+                }
             }
             .overlay {
                 if !layout.flatFill {
@@ -91,7 +105,7 @@ struct StartStopButton: View {
                                                ? (colorScheme == .dark ? 0.04 : 0.06) : 0))
             }
             .overlay {
-                shape.strokeBorder(theme.color(.hairline), lineWidth: border)
+                shape.strokeBorder(theme.border(for: layout.surface), lineWidth: border)
             }
             .contentShape(shape)
         }
@@ -107,17 +121,23 @@ struct StartStopButton: View {
         .accessibilityValue(accessibilityValue)
     }
 
-    private func disc(appearance: CompactAppearance, theme: CompactTheme, reduceMotion: Bool) -> some View {
+    private func disc(appearance: CompactAppearance, theme: CompactTheme, readyRing: Color, reduceMotion: Bool) -> some View {
         let m = Self.metrics
         let isStop = appearance.glyph == .stopSquare
-        let size = isStop ? m.stopGlyph : m.dotGlyph
-        let corner = isStop ? m.stopGlyphCorner : m.dotGlyph / 2
+        let size: CGFloat = isStop ? 18 : 20
+        let corner: CGFloat = isStop ? 4.5 : 10
         let tint = appearance.glyphTint == .record ? theme.record : theme.neutral
         let morph: Animation = reduceMotion ? .easeInOut(duration: 0.15)
                                             : .spring(response: 0.3, dampingFraction: 0.8)
         return ZStack {
-            CompactRingView(style: appearance.ring, metrics: m, theme: theme, tint: tint)
-            Circle().fill(theme.buttonFill).frame(width: m.recordDisc, height: m.recordDisc)
+            if state == .idle {
+                // Static "ready" ring (no animation, so Reduce Motion changes nothing).
+                Circle().strokeBorder(readyRing, lineWidth: 2.5)
+                    .frame(width: Self.disc, height: Self.disc)
+            } else {
+                CompactRingView(style: appearance.ring, metrics: m, theme: theme, tint: tint)
+            }
+            Circle().fill(theme.buttonFill).frame(width: Self.disc, height: Self.disc)
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .fill(tint)
                 .frame(width: size, height: size)
@@ -126,12 +146,12 @@ struct StartStopButton: View {
                 .animation(morph, value: state == .starting)
             if appearance.showsWarningBadge {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .foregroundStyle(theme.warning)
-                    .offset(x: 15, y: -15)
+                    .offset(x: 16, y: -16)
             }
         }
-        .frame(width: m.recordHit, height: m.recordHit)
+        .frame(width: Self.hit, height: Self.hit)
     }
 
     @ViewBuilder
@@ -142,7 +162,7 @@ struct StartStopButton: View {
             switch state {
             case .idle:
                 line1("Start Recording", color: text)
-                line2("⌘N", color: caption)
+                keyChip("⌘N", theme: theme)
             case .starting:
                 line1("Starting…", color: text)
                 line2("Click to cancel", color: caption)
@@ -172,7 +192,17 @@ struct StartStopButton: View {
     }
 
     private func line1(_ s: String, color: Color) -> some View {
-        Text(s).font(.system(size: 15, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+        Text(s).font(.system(size: 17, weight: .semibold)).foregroundStyle(color).lineLimit(1)
+    }
+
+    private func keyChip(_ s: String, theme: Theme) -> some View {
+        Text(s)
+            .font(.system(size: 12))
+            .foregroundStyle(theme.color(.caption))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(theme.color(.chip)))
     }
 
     private func line2(_ s: String, color: Color) -> some View {

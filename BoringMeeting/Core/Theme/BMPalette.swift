@@ -24,7 +24,8 @@ nonisolated enum BMScheme: Equatable { case light, dark }
 nonisolated enum BMToken: CaseIterable {
     case buttonFill, ring, tint, hairline, chip, chipHover, cardFill,
          recordSoft, startTop, startBottom, stopTop, stopBottom, neutralTop, neutralBottom, buttonHighlight,
-         readySoftTint, readySoftOpaque
+         readySoftTint, readySoftOpaque,
+         startBorder, stopBorder, startGlow, stopGlow, readyRing
 }
 
 nonisolated enum BMSystemColor: Equatable {
@@ -65,13 +66,13 @@ nonisolated enum BMPalette {
             let alpha = ic ? (light ? 0.18 : 0.24) : (light ? 0.10 : 0.16)
             return RGBA(hex: light ? 0xFF3B30 : 0xFF453A, alpha: alpha)
         case .startTop:
-            return RGBA(hex: light ? 0xEEF9F1 : 0x23412F)
+            return RGBA(hex: light ? 0xD4F2DE : 0x2F5A40)
         case .startBottom:
-            return RGBA(hex: light ? 0xD3F0DC : 0x1A3324)
+            return RGBA(hex: light ? 0xA4DFB9 : 0x244A33)
         case .stopTop:
-            return RGBA(hex: light ? 0xFDEDEC : 0x45231F)
+            return RGBA(hex: light ? 0xFAD9D6 : 0x5A2A25)
         case .stopBottom:
-            return RGBA(hex: light ? 0xF9D5D2 : 0x351A17)
+            return RGBA(hex: light ? 0xF2B3AE : 0x47201C)
         case .neutralTop:
             return RGBA(hex: light ? 0xF2F2F4 : 0x3A3A3C)
         case .neutralBottom:
@@ -82,6 +83,18 @@ nonisolated enum BMPalette {
             return RGBA(hex: light ? 0xE1F5E7 : 0x1F3A2A, alpha: ic ? 0.70 : 0.55)
         case .readySoftOpaque:
             return RGBA(hex: light ? 0xE1F5E7 : 0x1F3A2A)
+        case .startBorder:
+            if ic { return label(0.50) }
+            return light ? RGBA(hex: 0x248A3D, alpha: 0.70) : RGBA(hex: 0x30D158, alpha: 0.60)
+        case .stopBorder:
+            if ic { return label(0.50) }
+            return light ? RGBA(hex: 0xFF3B30, alpha: 0.60) : RGBA(hex: 0xFF453A, alpha: 0.55)
+        case .startGlow:
+            return light ? RGBA(hex: 0x248A3D, alpha: 0.20) : RGBA(hex: 0x30D158, alpha: 0.16)
+        case .stopGlow:
+            return light ? RGBA(hex: 0xFF3B30, alpha: 0.18) : RGBA(hex: 0xFF453A, alpha: 0.14)
+        case .readyRing:
+            return RGBA(hex: light ? 0x34C759 : 0x30D158, alpha: ic ? 1.0 : 0.85)
         }
     }
 

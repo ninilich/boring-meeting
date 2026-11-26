@@ -46,6 +46,24 @@ struct Theme: Equatable {
 
     // MARK: Record button gradients
 
+    /// Colored 1 px border of the Start/Stop surfaces (neutral keeps the hairline).
+    func border(for surface: RecordSurface) -> Color {
+        switch surface {
+        case .start: return color(.startBorder)
+        case .stop: return color(.stopBorder)
+        case .neutral: return color(.hairline)
+        }
+    }
+
+    /// Glow color of the lift shadow; nil for the neutral (finishing) surface, which has no shadow.
+    func glow(for surface: RecordSurface) -> Color? {
+        switch surface {
+        case .start: return color(.startGlow)
+        case .stop: return color(.stopGlow)
+        case .neutral: return nil
+        }
+    }
+
     func gradient(for surface: RecordSurface, flat: Bool) -> LinearGradient {
         let top: BMToken, bottom: BMToken
         switch surface {
