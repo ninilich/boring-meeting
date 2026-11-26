@@ -27,7 +27,13 @@ final class CompactPanel: NSPanel {
 }
 
 /// A click on a non-key panel must reach the SwiftUI buttons on the first mouse-down.
-final class CompactHostingView<Content: View>: NSHostingView<Content> {
+/// Deliberately non-generic: a generic NSHostingView subclass crashes the Release optimizer (EarlyPerfInliner
+/// on the deinit), so the root view is type-erased and any `View` is accepted through the convenience init.
+final class CompactHostingView: NSHostingView<AnyView> {
+    convenience init<V: View>(rootView: V) {
+        self.init(rootView: AnyView(rootView))
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
