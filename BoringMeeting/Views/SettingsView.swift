@@ -4,6 +4,7 @@ import SwiftData
 
 enum SettingsTab: Hashable {
     case general
+    case interface
     case transcription
     case about
 }
@@ -27,6 +28,12 @@ struct SettingsView: View {
                 }
                 .tag(SettingsTab.general)
             
+            InterfaceSettings(settings: settings)
+                .tabItem {
+                    Label("Interface", systemImage: "macwindow")
+                }
+                .tag(SettingsTab.interface)
+
             TranscriptionSettings()
                 .environmentObject(modelManager)
                 .tabItem {
@@ -53,6 +60,118 @@ struct GeneralSettings: View {
     @State private var meetingCount: Int?
     @State private var storageBytes: Int64?
     @State private var unfinishedFolders: [RecordingFolderInfo] = []
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Warn when starting a recording during transcription", isOn: $settings.warnRecordingDuringTranscription)
+                    Text("Shows a warning if you start recording while a transcription is running.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Auto-delete recordings older than")
+                        TextField("", value: $settings.autoDeleteAfterDays, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 56)
+                            .multilineTextAlignment(.center)
+                        Text("days")
+                    }
+                    Text("Automatically deletes recordings and their audio files. Set to 0 to disable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack {
+                    Text("Storage:")
+                    Text(storageText)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reveal in Finder") {
+                        if let root = try? AppSettings.ensureRecordingsRootExists() {
+                            NSWorkspace.shared.activateFileViewerSelecting([root])
+                        }
+                    }
+                }
+                .task { await refreshStorage() }
+
+                if !unfinishedFolders.isEmpty {
+                    HStack {
+                        let count = unfinishedFolders.count
+                        Text("\(count) unfinished \(count == 1 ? "recording" : "recordings")")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Show in Finder") {
+                            if let first = unfinishedFolders.first {
+                                NSWorkspace.shared.activateFileViewerSelecting([first.url])
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Label("General", systemImage: "gearshape")
+                    .font(.headline)
+            }
+
+            CLIAPISection(settings: settings, appDelegate: appDelegate)
+
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Ask for App Store review", isOn: $settings.reviewPromptsEnabled)
+                    Text("Occasionally prompts to rate the app after you've used it for a while.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Check for updates automatically", isOn: $settings.updatesCheckEnabled)
+                    Text(UpdateMessages.generalCaption(intervalDays: AppSettings.updateCheckIntervalDays))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Label("Feedback", systemImage: "star")
+                    .font(.headline)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var storageText: String {
+        guard let bytes = storageBytes, let count = meetingCount else { return "Calculating..." }
+        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return "\(count) \(count == 1 ? "recording" : "recordings"), \(size)"
+    }
+
+    private func refreshStorage() async {
+        meetingCount = try? appDelegate.modelContainer.mainContext.fetchCount(FetchDescriptor<Meeting>())
+        let unfinished = await appDelegate.unfinishedRecordingFolders()
+        guard !Task.isCancelled else { return }
+        unfinishedFolders = unfinished
+        let root = AppSettings.recordingsRootURL
+        let inner = Task.detached(priority: .utility) {
+            RecordingsFolderScanner.totalBytes(root: root)
+        }
+        let bytes = await withTaskCancellationHandler {
+            await inner.value
+        } onCancel: {
+            inner.cancel()
+        }
+        guard !Task.isCancelled else { return }
+        storageBytes = bytes
+    }
+}
+
+// MARK: - Interface Settings
+
+struct InterfaceSettings: View {
+
+    @ObservedObject var settings: AppSettings
+    @EnvironmentObject private var appDelegate: AppDelegate
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorContrast
 
@@ -107,107 +226,15 @@ struct GeneralSettings: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Warn when starting a recording during transcription", isOn: $settings.warnRecordingDuringTranscription)
-                    Text("Shows a warning if you start recording while a transcription is running.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("Auto-delete recordings older than")
-                        TextField("", value: $settings.autoDeleteAfterDays, format: .number)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 56)
-                            .multilineTextAlignment(.center)
-                        Text("days")
-                    }
-                    Text("Automatically deletes recordings and their audio files. Set to 0 to disable.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack {
-                    Text("Storage:")
-                    Text(storageText)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Reveal in Finder") {
-                        if let root = try? AppSettings.ensureRecordingsRootExists() {
-                            NSWorkspace.shared.activateFileViewerSelecting([root])
-                        }
-                    }
-                }
-                .task { await refreshStorage() }
-
-                if !unfinishedFolders.isEmpty {
-                    HStack {
-                        let count = unfinishedFolders.count
-                        Text("\(count) unfinished \(count == 1 ? "recording" : "recordings")")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Show in Finder") {
-                            if let first = unfinishedFolders.first {
-                                NSWorkspace.shared.activateFileViewerSelecting([first.url])
-                            }
-                        }
-                    }
-                }
             } header: {
-                Label("General", systemImage: "gearshape")
+                Label("Interface", systemImage: "macwindow")
                     .font(.headline)
             }
+
             CompactScaleSection(settings: settings)
-
-            CLIAPISection(settings: settings, appDelegate: appDelegate)
-
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Ask for App Store review", isOn: $settings.reviewPromptsEnabled)
-                    Text("Occasionally prompts to rate the app after you've used it for a while.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Check for updates automatically", isOn: $settings.updatesCheckEnabled)
-                    Text(UpdateMessages.generalCaption(intervalDays: AppSettings.updateCheckIntervalDays))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Label("Feedback", systemImage: "star")
-                    .font(.headline)
-            }
         }
         .formStyle(.grouped)
         .padding()
-    }
-
-    private var storageText: String {
-        guard let bytes = storageBytes, let count = meetingCount else { return "Calculating..." }
-        let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        return "\(count) \(count == 1 ? "recording" : "recordings"), \(size)"
-    }
-
-    private func refreshStorage() async {
-        meetingCount = try? appDelegate.modelContainer.mainContext.fetchCount(FetchDescriptor<Meeting>())
-        let unfinished = await appDelegate.unfinishedRecordingFolders()
-        guard !Task.isCancelled else { return }
-        unfinishedFolders = unfinished
-        let root = AppSettings.recordingsRootURL
-        let inner = Task.detached(priority: .utility) {
-            RecordingsFolderScanner.totalBytes(root: root)
-        }
-        let bytes = await withTaskCancellationHandler {
-            await inner.value
-        } onCancel: {
-            inner.cancel()
-        }
-        guard !Task.isCancelled else { return }
-        storageBytes = bytes
     }
 }
 
