@@ -15,6 +15,7 @@
         "A bigger, clearer Start/Stop button in the main window",
         "A refreshed app icon",
         "Recording keeps going when you switch headphones, Bluetooth headsets or USB microphones",
+        "If the microphone or the computer's sound can't be recovered, or the Mac goes to sleep, the recording stops, tells you what happened and when, and keeps everything recorded so far",
         "This is the last release in the App Store. New versions will be published as open source releases, and Check for updates in About will tell you when one is available. Your data is not transferred between the two, so switching means reinstalling the app"
       ]
     },

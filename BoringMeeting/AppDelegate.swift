@@ -35,6 +35,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     @Published private(set) var isFinalizingRecording = false
     @Published var showRecordingInterruptedAlert = false
     @Published var recordingInterruptedMessage = ""
+    /// Why the running recording is being stopped by the app itself (not by the user); shown after the save
+    private var pendingStopReason: StopReason?
     /// Mirror of `AudioCaptureManager.isReconnecting` for the views (shown only while recording).
     @Published private(set) var isReconnectingAudio = false
 
@@ -129,9 +131,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         
         // Initialize audio capture manager
         audioCaptureManager = AudioCaptureManager()
-        audioCaptureManager?.onSourceDropoutDetected = { [weak self] reason in
+        audioCaptureManager?.onCaptureIssue = { [weak self] issue in
             Task { @MainActor in
-                self?.handleAudioSourceDropout(reason: reason)
+                self?.handleCaptureIssue(issue)
             }
         }
         
@@ -177,6 +179,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             self,
             selector: #selector(handleWillPowerOff),
             name: NSWorkspace.willPowerOffNotification,
+            object: nil
+        )
+
+        // A recording does not survive sleep: stop it explicitly and say why
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleSystemWillSleep),
+            name: NSWorkspace.willSleepNotification,
             object: nil
         )
 
@@ -738,6 +748,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         apply(.startRequested)
         recordingDuration = 0
         showRecordingInterruptedAlert = false
+        pendingStopReason = nil
 
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -853,6 +864,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     private func runStopPipeline() {
         guard let audioCaptureManager = audioCaptureManager else {
             apply(.stopFinished)
+            presentPendingStopMessage()
             return
         }
 
@@ -867,7 +879,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             self.recordingStartTime = nil
             self.stopTask = nil
             self.apply(.stopFinished)
+            self.presentPendingStopMessage()
         }
+    }
+
+    /// A forced stop shows its message only after the recording was saved.
+    private func presentPendingStopMessage() {
+        guard let reason = pendingStopReason else { return }
+        pendingStopReason = nil
+        recordingInterruptedMessage = SourceLossPolicy.message(for: reason)
+        showRecordingInterruptedAlert = true
     }
 
     private func handleStopResult(_ result: RecordingStopResult) {
@@ -875,14 +896,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         case .saved(let url):
             saveMeeting(audioURL: url, duration: recordingDuration)
             print("✅ Recording saved successfully")
-            deliverRecordingCompletedNotification()
+            // A forced stop already posted its own notification
+            if pendingStopReason == nil { deliverRecordingCompletedNotification() }
         case .savedMicOnlyAfterMixFailure(let url):
             saveMeeting(audioURL: url, duration: recordingDuration)
             print("⚠️ Recording saved with microphone track only (mix failed)")
-            deliverRecordingCompletedNotification()
+            if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             presentInfoAlert(
                 title: "Recording saved without system audio",
                 message: "The microphone and system audio could not be combined, so the meeting contains the microphone track only. The recording was saved."
+            )
+        case .savedSystemOnlyAfterMixFailure(let url):
+            saveMeeting(audioURL: url, duration: recordingDuration)
+            print("⚠️ Recording saved with system audio track only (mix failed, microphone track unusable)")
+            if pendingStopReason == nil { deliverRecordingCompletedNotification() }
+            presentInfoAlert(
+                title: "Recording saved without the microphone",
+                message: "The microphone track could not be used, so the meeting contains the system audio track only. The recording was saved."
             )
         case .failed:
             print("❌ Failed to get recording URL")
@@ -893,21 +923,39 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
     }
 
-    private func handleAudioSourceDropout(reason: String) {
-        guard phase == .recording else { return }
+    /// Seconds since the recording started.
+    private func recordingElapsed() -> TimeInterval {
+        recordingStartTime.map { Date().timeIntervalSince($0) } ?? recordingDuration
+    }
 
-        print("⚠️ Stopping recording after source dropout: \(reason)")
+    /// Any lost source, a write error or sleep ends the recording: explicit stop, everything recorded so far is saved.
+    /// The message is shown after the save; there is no automatic restart.
+    private func handleCaptureIssue(_ issue: CaptureIssue) {
+        // A second loss that arrives while the forced stop is already running: same stop, message names both.
+        if phase == .stopping, case .sourcesLost(let loss) = issue,
+           case .sourcesLost(let existing)? = pendingStopReason {
+            pendingStopReason = .sourcesLost(existing.merged(with: loss))
+            return
+        }
+
+        let captured = audioCaptureManager?.capturedSources ?? []
+        guard case .stop(let reason) = SourceLossPolicy.decide(issue: issue, phase: phase, captured: captured) else { return }
+
+        print("⚠️ Stopping recording after capture issue: \(issue)")
 
         updateRecordingDuration()
-
-        if reason.hasPrefix("write-error:") {
-            recordingInterruptedMessage = "Recording was stopped because audio could not be written to disk. Your storage may be full or the file system is unavailable."
-        } else {
-            recordingInterruptedMessage = "Audio device or microphone change was detected. This is not supported during recording, so recording has been stopped."
-        }
-        showRecordingInterruptedAlert = true
+        pendingStopReason = reason
+        notifyForcedStopIfNeeded(reason)
 
         requestStop()
+    }
+
+    private func notifyForcedStopIfNeeded(_ reason: StopReason) {
+        let mainWindowVisible = compactMode == .full && (recordingsWindow?.isVisible ?? false)
+        guard ForcedStopNotificationPolicy.shouldNotify(reason: reason, appIsActive: NSApp.isActive,
+                                                        mainWindowVisible: mainWindowVisible) else { return }
+        let content = ForcedStopNotificationPolicy.content(for: reason)
+        deliverNotification(title: content.title, body: content.body)
     }
 
     // MARK: - Alerts and preflight
@@ -1358,6 +1406,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
     }
 
+    @objc private func handleSystemWillSleep() {
+        guard phase == .recording else { return }
+        handleCaptureIssue(.willSleep(atElapsed: recordingElapsed()))
+    }
+
     @objc private func handleSystemWake() {
         powerOffNotified = false
         transcriptionManager.recoverSleepInterruptedTranscriptions()
@@ -1405,9 +1458,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     }
 
     private func deliverRecordingCompletedNotification() {
+        deliverNotification(title: "Recording Complete", body: "Duration: \(formatDuration(recordingDuration))")
+    }
+
+    /// Local notification (no network). Skipped silently when notifications are not allowed.
+    private func deliverNotification(title: String, body: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Recording Complete"
-        content.body = "Duration: \(formatDuration(recordingDuration))"
+        content.title = title
+        content.body = body
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false)

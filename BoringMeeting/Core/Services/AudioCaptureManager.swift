@@ -47,19 +47,24 @@ class AudioCaptureManager: NSObject, ObservableObject {
     /// Recording start time
     private var startTime: Date?
 
-    /// Callback when any active audio source stops delivering buffers
-    var onSourceDropoutDetected: ((String) -> Void)?
+    /// Callback for a lost source (re-attach gave up, stream stale, format rejected) or a write error.
+    /// Every report is fatal for the recording: the owner decides and stops it.
+    var onCaptureIssue: ((CaptureIssue) -> Void)?
 
     private var sourceHealthTimer: Timer?
     private var lastMicBufferAt: Date?
     private var lastSystemBufferAt: Date?
     private var monitorSystemSource = false
-    private var didReportSourceDropout = false
+    /// Sources already reported as lost, with the moment (seconds since start) each went away. Reset per recording.
+    private var lostSources: [CaptureSource: TimeInterval] = [:]
+    private var didReportWriteError = false
     private let sourceDropoutTimeout: TimeInterval = 4.0
 
     /// Microphone re-attach in progress (the stale check is skipped while true)
     private var micRecovering = false
     private var micRecoveringSince: TimeInterval?
+    /// When the microphone went away: the last buffer before the recovery started (first event or stale trigger)
+    private var micLostAt: Date?
     
     // MARK: - Public Methods
     
@@ -79,6 +84,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
 
     /// Steps of a start attempt. Any throw is cleaned up by `abortStart()`.
     private func performStart() async throws {
+        lostSources = [:]
+        didReportWriteError = false
+
         // Step 1: Create recording folder
         let folderURL = try createRecordingFolder()
         recordingFolderURL = folderURL
@@ -119,14 +127,14 @@ class AudioCaptureManager: NSObject, ObservableObject {
         )
         micWriter.onWriteError = { [weak self] error in
             Task { @MainActor in
-                self?.onSourceDropoutDetected?("write-error: \(error.localizedDescription)")
+                self?.reportWriteError(error)
             }
         }
-        // S3 will turn this into a forced stop; for now it is only logged and the recording continues.
+        // A format we cannot write is a lost microphone (fatal), not a storage problem.
         micWriter.onFormatRejected = { [weak self] spec in
             Task { @MainActor in
-                let elapsed = self?.startTime.map { Date().timeIntervalSince($0) } ?? 0
-                print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch) at \(String(format: "%.1f", elapsed))s")
+                print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch)")
+                self?.reportLoss(.microphone, at: Date())
             }
         }
         self.micWriter = micWriter
@@ -142,7 +150,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             )
             systemWriter.onWriteError = { [weak self] error in
                 Task { @MainActor in
-                    self?.onSourceDropoutDetected?("write-error: \(error.localizedDescription)")
+                    self?.reportWriteError(error)
                 }
             }
             self.systemWriter = systemWriter
@@ -161,12 +169,16 @@ class AudioCaptureManager: NSObject, ObservableObject {
 
         mic.onConfigurationChanged = { [weak self] in
             self?.lastMicBufferAt = Date()
+            self?.micLostAt = nil
         }
 
         // Re-attach gave up: the existing stop path takes over.
         mic.onEngineFailed = { [weak self] in
-            self?.setMicRecovering(false)
-            self?.onSourceDropoutDetected?("microphone")
+            guard let self else { return }
+            let lostAt = self.micLostAt ?? Date()
+            self.setMicRecovering(false)
+            self.reportLoss(.microphone, at: lostAt)
+            self.micLostAt = nil
         }
 
         mic.onRecoveryChanged = { [weak self] recovering in
@@ -202,9 +214,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
         micCapture = nil
         systemCapture?.stop()
         systemCapture = nil
-        micWriter?.finalize()
+        WriterFinalizer.finalizeAll([micWriter, systemWriter])
         micWriter = nil
-        systemWriter?.finalize()
         systemWriter = nil
         durationTimer?.invalidate()
         durationTimer = nil
@@ -246,11 +257,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
         systemCapture?.stop()
         systemCapture = nil
         
-        // Finalize files
-        micWriter?.finalize()
+        // Finalize both files independently: a failure of one must not skip the other
+        WriterFinalizer.finalizeAll([micWriter, systemWriter])
         micWriter = nil
-        
-        systemWriter?.finalize()
         systemWriter = nil
         
         isRecording = false
@@ -260,13 +269,15 @@ class AudioCaptureManager: NSObject, ObservableObject {
             return .failed
         }
 
-        didReportSourceDropout = false
+        lostSources = [:]
+        didReportWriteError = false
         
         let micURL = folderURL.appendingPathComponent("mic.caf")
         let systemURL = folderURL.appendingPathComponent("system.caf")
         let fm = FileManager.default
         let micBytes = ((try? fm.attributesOfItem(atPath: micURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
         let systemExists = fm.fileExists(atPath: systemURL.path)
+        let systemBytes = ((try? fm.attributesOfItem(atPath: systemURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
         
         if systemExists {
             let mixedURL = folderURL.appendingPathComponent("mixed.caf")
@@ -286,9 +297,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
             }
             
             recordingFolderURL = nil
-            switch StopFallback.decide(systemExists: true, mixSucceeded: mixSucceeded, micBytes: micBytes) {
+            switch StopFallback.decide(systemExists: true, mixSucceeded: mixSucceeded, micBytes: micBytes, systemBytes: systemBytes) {
             case .useNormalFile: return .saved(mixedURL)
             case .useMicOnly: return .savedMicOnlyAfterMixFailure(micURL)
+            case .useSystemOnly: return .savedSystemOnlyAfterMixFailure(systemURL)
             case .fail: return .failed
             }
         } else {
@@ -332,7 +344,6 @@ class AudioCaptureManager: NSObject, ObservableObject {
     }
 
     private func configureSourceHealthMonitoring(systemAvailable: Bool) {
-        didReportSourceDropout = false
         monitorSystemSource = systemAvailable
 
         let now = Date()
@@ -352,13 +363,19 @@ class AudioCaptureManager: NSObject, ObservableObject {
         guard recovering != micRecovering else { return }
         micRecovering = recovering
         micRecoveringSince = recovering ? ProcessInfo.processInfo.systemUptime : nil
-        if !recovering { lastMicBufferAt = Date() }
+        if recovering {
+            micLostAt = lastMicBufferAt ?? Date()
+        } else {
+            // micLostAt stays: `onEngineFailed` follows the "not recovering" report and reads it
+            lastMicBufferAt = Date()
+        }
         updateReconnecting()
     }
 
     private func resetRecoveryState() {
         micRecovering = false
         micRecoveringSince = nil
+        micLostAt = nil
         updateReconnecting()
     }
 
@@ -370,7 +387,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
     }
 
     private func checkSourceHealth() {
-        guard isRecording, !didReportSourceDropout else { return }
+        guard isRecording else { return }
 
         updateReconnecting()
 
@@ -389,17 +406,38 @@ class AudioCaptureManager: NSObject, ObservableObject {
             micCapture?.sourceStale()
         }
 
+        // System audio has no re-attach yet: a stale stream is a loss (fatal), at the time of its last buffer.
         if stale.contains(.systemAudio) {
-            reportSourceDropout(reason: "system-audio")
+            reportLoss(.systemAudio, at: lastSystemBufferAt ?? Date())
         }
     }
 
-    private func reportSourceDropout(reason: String) {
-        guard !didReportSourceDropout else { return }
-        didReportSourceDropout = true
-        sourceHealthTimer?.invalidate()
-        sourceHealthTimer = nil
-        print("⚠️ Audio source dropout detected: \(reason)")
-        onSourceDropoutDetected?(reason)
+    /// Seconds since the recording started at `date`.
+    private func elapsed(at date: Date) -> TimeInterval {
+        max(0, date.timeIntervalSince(startTime ?? date))
+    }
+
+    /// A source is gone for good. Reported once per source; the owner stops the recording.
+    private func reportLoss(_ source: CaptureSource, at date: Date) {
+        guard isRecording, lostSources[source] == nil else { return }
+        let atElapsed = elapsed(at: date)
+        lostSources[source] = atElapsed
+        print("⚠️ Audio source lost: \(source) at \(String(format: "%.1f", atElapsed))s")
+        onCaptureIssue?(.sourcesLost(SourceLoss(sources: [source], atElapsed: atElapsed)))
+    }
+
+    private func reportWriteError(_ error: Error) {
+        guard isRecording, !didReportWriteError else { return }
+        didReportWriteError = true
+        print("⚠️ Audio write error: \(error.localizedDescription)")
+        onCaptureIssue?(.writeError(error.localizedDescription))
+    }
+
+    /// Sources this recording captures (system audio only when it started).
+    var capturedSources: Set<CaptureSource> {
+        var sources: Set<CaptureSource> = []
+        if micCapture != nil { sources.insert(.microphone) }
+        if systemCapture != nil { sources.insert(.systemAudio) }
+        return sources
     }
 }
