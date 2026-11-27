@@ -18,6 +18,8 @@ struct CompactRecorderView: View {
     var accessibilityOverride: CompactAccessibilityFlags?
     /// false: no material, tint, hairline or clip; the S4 panel shell (NSVisualEffectView) provides them.
     var showsChrome: Bool = true
+    /// A source is being re-attached: while recording, a short caption replaces the level bars.
+    var isReconnecting: Bool = false
     let onPrimary: () -> Void
     let onExpand: () -> Void
 
@@ -109,7 +111,13 @@ struct CompactRecorderView: View {
                     .minimumScaleFactor(0.7)   // deliberate exception to fixed type: keeps H:MM:SS inside the 64 pt column
             }
             .frame(height: metrics.timerFontSize * 1.25)
-            if state.showsLevel {
+            if state.showsLevel, isReconnecting {
+                Text(ReconnectHint.caption(compact: true))
+                    .font(.system(size: metrics.captionFontSize))
+                    .foregroundStyle(theme.caption)
+                    .lineLimit(1)
+                    .frame(height: metrics.barMaxHeight, alignment: .leading)
+            } else if state.showsLevel {
                 CompactLevelBars(level: level, metrics: metrics, theme: theme, animated: !flags.reduceMotion)
             } else {
                 Text(state.statusCaption)

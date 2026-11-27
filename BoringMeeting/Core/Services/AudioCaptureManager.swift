@@ -20,6 +20,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
     
     /// Error message if something goes wrong
     @Published var errorMessage: String?
+
+    /// True while a source is being re-attached for more than a moment (drives the "Reconnecting audio..." hint)
+    @Published private(set) var isReconnecting = false
     
     // MARK: - Private Properties
     
@@ -53,6 +56,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private var monitorSystemSource = false
     private var didReportSourceDropout = false
     private let sourceDropoutTimeout: TimeInterval = 4.0
+
+    /// Microphone re-attach in progress (the stale check is skipped while true)
+    private var micRecovering = false
+    private var micRecoveringSince: TimeInterval?
     
     // MARK: - Public Methods
     
@@ -156,8 +163,14 @@ class AudioCaptureManager: NSObject, ObservableObject {
             self?.lastMicBufferAt = Date()
         }
 
+        // Re-attach gave up: the existing stop path takes over.
         mic.onEngineFailed = { [weak self] in
+            self?.setMicRecovering(false)
             self?.onSourceDropoutDetected?("microphone")
+        }
+
+        mic.onRecoveryChanged = { [weak self] recovering in
+            self?.setMicRecovering(recovering)
         }
         
         // Setup system audio callback only if available
@@ -182,8 +195,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
         micCapture?.onAudioBuffer = nil
         micCapture?.onConfigurationChanged = nil
         micCapture?.onEngineFailed = nil
+        micCapture?.onRecoveryChanged = nil
         systemCapture?.onAudioBuffer = nil
         micCapture?.stop()
+        resetRecoveryState()
         micCapture = nil
         systemCapture?.stop()
         systemCapture = nil
@@ -222,9 +237,11 @@ class AudioCaptureManager: NSObject, ObservableObject {
         sourceHealthTimer?.invalidate()
         sourceHealthTimer = nil
         
-        // Stop captures
+        // Stop captures (this also cancels any pending re-attach)
+        micCapture?.onRecoveryChanged = nil
         micCapture?.stop()
         micCapture = nil
+        resetRecoveryState()
         
         systemCapture?.stop()
         systemCapture = nil
@@ -331,20 +348,48 @@ class AudioCaptureManager: NSObject, ObservableObject {
         }
     }
 
+    private func setMicRecovering(_ recovering: Bool) {
+        guard recovering != micRecovering else { return }
+        micRecovering = recovering
+        micRecoveringSince = recovering ? ProcessInfo.processInfo.systemUptime : nil
+        if !recovering { lastMicBufferAt = Date() }
+        updateReconnecting()
+    }
+
+    private func resetRecoveryState() {
+        micRecovering = false
+        micRecoveringSince = nil
+        updateReconnecting()
+    }
+
+    private func updateReconnecting() {
+        let show = ReconnectHint.isVisible(recovering: micRecovering, since: micRecoveringSince,
+                                           now: ProcessInfo.processInfo.systemUptime,
+                                           phaseIsRecording: isRecording)
+        if show != isReconnecting { isReconnecting = show }
+    }
+
     private func checkSourceHealth() {
         guard isRecording, !didReportSourceDropout else { return }
 
-        let now = Date()
+        updateReconnecting()
 
-        if let lastMicBufferAt,
-           now.timeIntervalSince(lastMicBufferAt) > sourceDropoutTimeout {
-            reportSourceDropout(reason: "microphone")
-            return
+        let stale = SourceLossPolicy.staleSources(
+            now: Date(),
+            lastMic: lastMicBufferAt,
+            lastSystem: lastSystemBufferAt,
+            monitorSystem: monitorSystemSource,
+            micRecovering: micRecovering,
+            systemRecovering: false,
+            timeout: sourceDropoutTimeout
+        )
+
+        // A stale mic first gets a re-attach; it stops the recording only if that gives up.
+        if stale.contains(.microphone) {
+            micCapture?.sourceStale()
         }
 
-        if monitorSystemSource,
-           let lastSystemBufferAt,
-           now.timeIntervalSince(lastSystemBufferAt) > sourceDropoutTimeout {
+        if stale.contains(.systemAudio) {
             reportSourceDropout(reason: "system-audio")
         }
     }

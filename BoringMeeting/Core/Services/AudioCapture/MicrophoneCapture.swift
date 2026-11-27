@@ -16,8 +16,15 @@ class MicrophoneCapture: ObservableObject {
     private var audioEngine: AVAudioEngine?
     private var inputNode: AVAudioInputNode?
     private var engineConfigObserver: NSObjectProtocol?
-    private var lastRestartAt: Date?
-    private let restartCooldown: TimeInterval = 1.0
+    private var coalescer = MicRestartCoalescer()
+    /// Deadline timer or verification timer of the current recovery step (never both at once).
+    private var timerTask: Task<Void, Never>?
+    /// Bumped on every new timer and on stop; a fired timer of an older generation does nothing.
+    private var generation = 0
+    /// Identifies the engine whose tap is installed; buffers from older taps are ignored.
+    private var engineToken = 0
+    private var awaitingFirstBuffer = false
+    private var lastReportedRecovering = false
 
     /// Callback for captured audio buffers
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
@@ -28,8 +35,13 @@ class MicrophoneCapture: ObservableObject {
     /// Called when engine restarts successfully after a configuration change
     var onConfigurationChanged: (() -> Void)?
 
-    /// Called when engine cannot be restarted after a configuration change
+    /// Called when the microphone could not be re-attached in time (the only failure path)
     var onEngineFailed: (() -> Void)?
+
+    /// Called with true when a re-attach starts (waiting or restarting) and false when it ends
+    var onRecoveryChanged: ((Bool) -> Void)?
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     // MARK: - Initialization
 
@@ -49,6 +61,9 @@ class MicrophoneCapture: ObservableObject {
         }
 
         print("🎤 Starting microphone capture...")
+
+        coalescer = MicRestartCoalescer()
+        lastReportedRecovering = false
 
         let engine = AVAudioEngine()
         audioEngine = engine
@@ -87,7 +102,14 @@ class MicrophoneCapture: ObservableObject {
 
     /// Stop capturing audio
     func stop() {
-        guard isCapturing else { return }
+        // Terminal for the re-attach: cancel pending timers so nothing restarts after this.
+        coalescer.stop()
+        cancelTimer()
+        awaitingFirstBuffer = false
+        guard isCapturing else {
+            notifyRecoveryIfChanged()
+            return
+        }
 
         stopObservingEngineConfigurationChanges()
         inputNode?.removeTap(onBus: 0)
@@ -98,8 +120,16 @@ class MicrophoneCapture: ObservableObject {
         recordingFormat = nil
         isCapturing = false
         inputLevel = 0.0
+        notifyRecoveryIfChanged()
 
         print("✅ Microphone stopped")
+    }
+
+    /// The manager saw no buffers for too long without a change event: try one re-attach before the source counts as lost.
+    func sourceStale() {
+        guard isCapturing else { return }
+        print("⚠️ Microphone delivers no audio — attempting re-attach")
+        apply(coalescer.sourceStale(now: now))
     }
 
     // MARK: - Private Methods
@@ -108,9 +138,13 @@ class MicrophoneCapture: ObservableObject {
     /// hardware raises an uncatchable NSException; buffers keep their real format and the writer converts them.
     private func installTap(on input: AVAudioInputNode) {
         let bufferSize: AVAudioFrameCount = 4096
+        engineToken += 1
+        let token = engineToken
         input.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, time in
             guard let self else { return }
+            // Same hop to the main actor as before; the buffer-arrived check rides on it (nothing new on this thread).
             Task { @MainActor in
+                self.bufferArrived(token: token)
                 self.calculateInputLevel(buffer: buffer)
             }
             self.onAudioBuffer?(buffer, time)
@@ -139,34 +173,93 @@ class MicrophoneCapture: ObservableObject {
 
     private func handleEngineConfigurationChange() {
         guard isCapturing else { return }
-
-        if let lastRestartAt, Date().timeIntervalSince(lastRestartAt) < restartCooldown {
-            print("⚠️ Engine config change ignored — within cooldown")
-            return
-        }
-
-        print("⚠️ AVAudioEngine configuration changed — attempting restart")
-        restartEngine()
+        print("⚠️ AVAudioEngine configuration changed — re-attach scheduled")
+        apply(coalescer.configChanged(now: now))
     }
 
-    private func restartEngine() {
-        // Tear down old engine (already stopped by the notification)
+    // MARK: - Re-attach
+
+    private func apply(_ action: MicRestartCoalescer.Action) {
+        switch action {
+        case .none:
+            break
+        case .schedule(let at):
+            scheduleDeadline(at: at)
+        case .restartNow:
+            restartEngine()
+        case .giveUp:
+            print("❌ Microphone could not be re-attached — giving up")
+            cancelTimer()
+            tearDownEngine()
+            awaitingFirstBuffer = false
+            recordingFormat = nil
+            isCapturing = false
+            inputLevel = 0.0
+            notifyRecoveryIfChanged()
+            onEngineFailed?()
+            return
+        }
+        notifyRecoveryIfChanged()
+    }
+
+    private func notifyRecoveryIfChanged() {
+        let recovering = coalescer.isRecovering
+        guard recovering != lastReportedRecovering else { return }
+        lastReportedRecovering = recovering
+        onRecoveryChanged?(recovering)
+    }
+
+    private func cancelTimer() {
+        generation += 1
+        timerTask?.cancel()
+        timerTask = nil
+    }
+
+    /// One timer slot: a new schedule replaces the old one. A timer of an older generation does nothing.
+    private func startTimer(after delay: TimeInterval, _ fire: @escaping @MainActor (MicrophoneCapture) -> Void) {
+        cancelTimer()
+        let token = generation
+        timerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, delay)))
+            guard !Task.isCancelled, let self, self.generation == token, self.isCapturing else { return }
+            fire(self)
+        }
+    }
+
+    private func scheduleDeadline(at deadline: TimeInterval) {
+        startTimer(after: deadline - now) { mic in
+            let action = mic.coalescer.deadlineReached(now: mic.now)
+            // The sleep clock and `now` (system uptime) can differ across sleep: if the deadline is not due yet,
+            // re-arm for the remaining time instead of leaving the state waiting forever.
+            if action == .none, case .waiting(let until, _) = mic.coalescer.state {
+                mic.scheduleDeadline(at: max(until, mic.now + 0.05))
+                return
+            }
+            mic.apply(action)
+        }
+    }
+
+    private func tearDownEngine() {
         stopObservingEngineConfigurationChanges()
         inputNode?.removeTap(onBus: 0)
         audioEngine?.stop()
         audioEngine = nil
         inputNode = nil
+    }
 
-        // Build new engine and re-read the input format just before installing the tap.
-        // A format change is no longer fatal: the writer converts to the file format.
+    /// Builds a fresh engine on the current default input. Success is reported only when its first buffer arrives.
+    private func restartEngine() {
+        tearDownEngine()
+        awaitingFirstBuffer = false
+
+        // Re-read the format right before installing the tap; a zero format counts as a failed attempt.
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let newFormat = input.inputFormat(forBus: 0)
 
         guard newFormat.channelCount > 0, newFormat.sampleRate > 0 else {
-            print("❌ Engine restart aborted — no input channels")
-            isCapturing = false
-            onEngineFailed?()
+            print("⚠️ Microphone restart attempt failed — no input channels")
+            finishRestart(success: false)
             return
         }
 
@@ -174,19 +267,42 @@ class MicrophoneCapture: ObservableObject {
 
         do {
             try engine.start()
-            audioEngine = engine
-            inputNode = input
-            recordingFormat = newFormat
-            lastRestartAt = Date()
-            observeEngineConfigurationChanges(engine: engine)
-            print("✅ Microphone engine restarted after configuration change")
-            onConfigurationChanged?()
         } catch {
             input.removeTap(onBus: 0)
-            print("❌ Microphone engine restart failed: \(error.localizedDescription)")
-            isCapturing = false
-            onEngineFailed?()
+            print("⚠️ Microphone restart attempt failed: \(error.localizedDescription)")
+            finishRestart(success: false)
+            return
         }
+
+        audioEngine = engine
+        inputNode = input
+        recordingFormat = newFormat
+        observeEngineConfigurationChanges(engine: engine)
+        awaitingFirstBuffer = true
+        startTimer(after: MicRestartCoalescer.verifyTimeout) { mic in
+            guard mic.awaitingFirstBuffer else { return }
+            print("⚠️ Microphone restart attempt failed — no audio arrived in time")
+            mic.finishRestart(success: false)
+        }
+    }
+
+    private func bufferArrived(token: Int) {
+        guard awaitingFirstBuffer, token == engineToken, isCapturing else { return }
+        awaitingFirstBuffer = false
+        cancelTimer()
+        print("✅ Microphone engine restarted after configuration change")
+        finishRestart(success: true)
+    }
+
+    private func finishRestart(success: Bool) {
+        if !success {
+            // Do not leave a started engine on a dead device running during the backoff.
+            tearDownEngine()
+            awaitingFirstBuffer = false
+        }
+        let action = coalescer.restartFinished(success: success, now: now)
+        if success { onConfigurationChanged?() }
+        apply(action)
     }
 
     private func calculateInputLevel(buffer: AVAudioPCMBuffer) {

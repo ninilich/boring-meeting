@@ -295,6 +295,17 @@ struct MeetingListView: View {
     }
 
     private var recordingPanel: some View {
+        VStack(spacing: 4) {
+            recordingControl
+            if appDelegate.phase == .recording, appDelegate.isReconnectingAudio {
+                Text(ReconnectHint.caption(compact: false))
+                    .font(.caption)
+                    .foregroundStyle(theme.color(.caption))
+            }
+        }
+    }
+
+    private var recordingControl: some View {
         StartStopControl(
             state: CompactRecorderState(
                 phase: appDelegate.phase,

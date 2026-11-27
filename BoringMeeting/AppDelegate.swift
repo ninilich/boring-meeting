@@ -35,6 +35,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     @Published private(set) var isFinalizingRecording = false
     @Published var showRecordingInterruptedAlert = false
     @Published var recordingInterruptedMessage = ""
+    /// Mirror of `AudioCaptureManager.isReconnecting` for the views (shown only while recording).
+    @Published private(set) var isReconnectingAudio = false
 
     /// Single source of truth for the recording lifecycle; `isRecording` and
     /// `isFinalizingRecording` are mirrors for the views.
@@ -133,6 +135,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             }
         }
         
+        audioCaptureManager?.$isReconnecting
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.isReconnectingAudio = $0 }
+            .store(in: &cancellables)
+
         // Create menu bar icon based on persisted setting
         syncMenuBarIconVisibility()
 
@@ -436,13 +444,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             $phase.map { _ in () }.eraseToAnyPublisher(),
             $recordingDuration.map { _ in () }.eraseToAnyPublisher(),
             $showRecordingInterruptedAlert.map { _ in () }.eraseToAnyPublisher(),
-            $recordingInterruptedMessage.map { _ in () }.eraseToAnyPublisher()
+            $recordingInterruptedMessage.map { _ in () }.eraseToAnyPublisher(),
+            $isReconnectingAudio.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] in
             guard let self else { return }
             self.compactPanel?.setState(self.currentCompactState())
+            self.compactPanel?.setReconnecting(self.isReconnectingAudio)
         }
+        panel.setReconnecting(isReconnectingAudio)
         return panel
     }
 
