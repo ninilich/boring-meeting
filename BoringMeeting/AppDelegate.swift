@@ -324,6 +324,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         recordingsWindow = window
         // SwiftUI frame(minWidth/minHeight) is only a layout hint, not an NSWindow constraint.
         window.minSize = NSSize(width: 920, height: 500)
+        // Standard system show/hide animation for the swap with the compact panel.
+        window.animationBehavior = .documentWindow
         observeMainWindow(window)
         if pendingPanelHide {
             pendingPanelHide = false
@@ -771,11 +773,35 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
 
         print("🔴 Recording started")
+        autoEnterCompactIfNeeded()
         recordingTimer?.invalidate()
         recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
                 self?.updateRecordingDuration()
             }
+        }
+    }
+
+    /// Opt-in: switch to compact mode once a recording has really started.
+    private func autoEnterCompactIfNeeded() {
+        let windowState: MainWindowState
+        if let window = recordingsWindow {
+            if window.styleMask.contains(.fullScreen) { windowState = .fullScreen }
+            else if window.isMiniaturized { windowState = .miniaturized }
+            else { windowState = window.isVisible ? .visible : .hidden }
+        } else {
+            windowState = .none
+        }
+        let context = AutoCompactContext(
+            enabled: AppSettings.shared.autoCompactOnRecordingStart,
+            mode: compactMode,
+            phase: phase,
+            terminationPending: terminationPending,
+            mainWindow: windowState,
+            mainWindowHasSheet: recordingsWindow?.attachedSheet != nil
+        )
+        if AutoCompactPolicy.onRecordingStarted(context) == .enter {
+            applyCompact(.enterRequested)
         }
     }
 

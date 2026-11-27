@@ -48,6 +48,7 @@ class AppSettings: ObservableObject {
         static let lastSeenWhatsNewVersion = "lastSeenWhatsNewVersion"
         static let hideMenuBarIcon = "hideMenuBarIcon"
         static let compactScale = "compactScale"
+        static let autoCompactOnRecordingStart = "autoCompactOnRecordingStart"
         static let cliAPIEnabled = "cliAPIEnabled"
         static let cliAPIPort = "cliAPIPort"
         static let transcriptionSpeedSamples = "transcriptionSpeedSamples"
@@ -299,6 +300,13 @@ class AppSettings: ObservableObject {
         }
     }
 
+    /// Whether starting a recording switches to compact mode automatically. Off by default.
+    @Published var autoCompactOnRecordingStart: Bool {
+        didSet {
+            defaults.set(autoCompactOnRecordingStart, forKey: Keys.autoCompactOnRecordingStart)
+        }
+    }
+
     /// Whether the local CLI HTTP API server is enabled
     @Published var cliAPIEnabled: Bool {
         didSet {
@@ -380,6 +388,7 @@ class AppSettings: ObservableObject {
         self.lastSeenWhatsNewVersion = defaults.string(forKey: Keys.lastSeenWhatsNewVersion) ?? ""
         self.hideMenuBarIcon = defaults.object(forKey: Keys.hideMenuBarIcon) as? Bool ?? false
         self.compactScale = CompactScale.sanitized(defaults.object(forKey: Keys.compactScale) as? Double ?? CompactScale.defaultValue)
+        self.autoCompactOnRecordingStart = defaults.object(forKey: Keys.autoCompactOnRecordingStart) as? Bool ?? false
         self.cliAPIEnabled = defaults.object(forKey: Keys.cliAPIEnabled) as? Bool ?? false
         self.cliAPIPort = defaults.object(forKey: Keys.cliAPIPort) as? Int ?? 49484
         self.autoDeleteAfterDays = defaults.object(forKey: Keys.autoDeleteAfterDays) as? Int ?? 0

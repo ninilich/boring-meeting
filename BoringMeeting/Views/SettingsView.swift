@@ -842,6 +842,13 @@ struct CompactScaleSection: View {
 
         Section {
             VStack(alignment: .leading, spacing: 4) {
+                Toggle("Switch to compact mode when recording starts", isOn: $settings.autoCompactOnRecordingStart)
+                Text("Off by default. Recording stays compact after you stop.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Compact mode size:")
                     Text("1x").font(.caption).foregroundStyle(.secondary)
