@@ -22,7 +22,7 @@ class MicrophoneCapture: ObservableObject {
     /// Callback for captured audio buffers
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
 
-    /// Recording format - use microphone's native format, no conversion
+    /// Hardware input format (read before the tap is installed). The writer converts to its fixed file format.
     private(set) var recordingFormat: AVAudioFormat?
 
     /// Called when engine restarts successfully after a configuration change
@@ -56,16 +56,20 @@ class MicrophoneCapture: ObservableObject {
         let input = engine.inputNode
         inputNode = input
 
+        // Re-read right before installing the tap; the route may still be settling
         let micFormat = input.inputFormat(forBus: 0)
         recordingFormat = micFormat
 
-        guard micFormat.channelCount > 0 else {
+        guard micFormat.channelCount > 0, micFormat.sampleRate > 0 else {
+            recordingFormat = nil
+            audioEngine = nil
+            inputNode = nil
             throw AudioCaptureError.noMicrophoneFound
         }
 
         print("🎤 Format: \(micFormat.sampleRate)Hz, \(micFormat.channelCount)ch")
 
-        installTap(on: input, format: micFormat)
+        installTap(on: input)
 
         do {
             try engine.start()
@@ -100,9 +104,11 @@ class MicrophoneCapture: ObservableObject {
 
     // MARK: - Private Methods
 
-    private func installTap(on input: AVAudioInputNode, format: AVAudioFormat) {
+    /// Installs the tap with `format: nil` so the engine uses the hardware format. A format that differs from the
+    /// hardware raises an uncatchable NSException; buffers keep their real format and the writer converts them.
+    private func installTap(on input: AVAudioInputNode) {
         let bufferSize: AVAudioFrameCount = 4096
-        input.installTap(onBus: 0, bufferSize: bufferSize, format: format) { [weak self] buffer, time in
+        input.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, time in
             guard let self else { return }
             Task { @MainActor in
                 self.calculateInputLevel(buffer: buffer)
@@ -144,11 +150,6 @@ class MicrophoneCapture: ObservableObject {
     }
 
     private func restartEngine() {
-        guard let oldFormat = recordingFormat else {
-            onEngineFailed?()
-            return
-        }
-
         // Tear down old engine (already stopped by the notification)
         stopObservingEngineConfigurationChanges()
         inputNode?.removeTap(onBus: 0)
@@ -156,28 +157,20 @@ class MicrophoneCapture: ObservableObject {
         audioEngine = nil
         inputNode = nil
 
-        // Build new engine
+        // Build new engine and re-read the input format just before installing the tap.
+        // A format change is no longer fatal: the writer converts to the file format.
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let newFormat = input.inputFormat(forBus: 0)
 
-        // Format mismatch means the file we're writing to would get corrupt data
-        guard newFormat.sampleRate == oldFormat.sampleRate,
-              newFormat.channelCount == oldFormat.channelCount else {
-            print("❌ Engine restart aborted — format changed (\(oldFormat) → \(newFormat))")
-            isCapturing = false
-            onEngineFailed?()
-            return
-        }
-
-        guard newFormat.channelCount > 0 else {
+        guard newFormat.channelCount > 0, newFormat.sampleRate > 0 else {
             print("❌ Engine restart aborted — no input channels")
             isCapturing = false
             onEngineFailed?()
             return
         }
 
-        installTap(on: input, format: newFormat)
+        installTap(on: input)
 
         do {
             try engine.start()

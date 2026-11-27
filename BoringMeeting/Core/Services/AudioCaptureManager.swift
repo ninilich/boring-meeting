@@ -115,6 +115,13 @@ class AudioCaptureManager: NSObject, ObservableObject {
                 self?.onSourceDropoutDetected?("write-error: \(error.localizedDescription)")
             }
         }
+        // S3 will turn this into a forced stop; for now it is only logged and the recording continues.
+        micWriter.onFormatRejected = { [weak self] spec in
+            Task { @MainActor in
+                let elapsed = self?.startTime.map { Date().timeIntervalSince($0) } ?? 0
+                print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch) at \(String(format: "%.1f", elapsed))s")
+            }
+        }
         self.micWriter = micWriter
         try micWriter.start()
 
