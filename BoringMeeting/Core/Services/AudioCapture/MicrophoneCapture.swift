@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Combine
+import CoreAudio
 
 /// Captures audio from microphone using AVAudioEngine
 @MainActor
@@ -25,6 +26,9 @@ class MicrophoneCapture: ObservableObject {
     private var engineToken = 0
     private var awaitingFirstBuffer = false
     private var lastReportedRecovering = false
+    private var zeroWatch = ZeroWatch()
+    /// Extra trigger next to the engine notification: the system default input device changed.
+    private var defaultInputListener: AudioObjectPropertyListenerBlock?
 
     /// Callback for captured audio buffers
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
@@ -48,6 +52,10 @@ class MicrophoneCapture: ObservableObject {
     init() {}
 
     deinit {
+        if let block = defaultInputListener {
+            var address = Self.defaultInputAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
+        }
         inputNode?.removeTap(onBus: 0)
         audioEngine?.stop()
     }
@@ -64,6 +72,7 @@ class MicrophoneCapture: ObservableObject {
 
         coalescer = MicRestartCoalescer()
         lastReportedRecovering = false
+        zeroWatch.reset()
 
         let engine = AVAudioEngine()
         audioEngine = engine
@@ -98,6 +107,7 @@ class MicrophoneCapture: ObservableObject {
         }
 
         observeEngineConfigurationChanges(engine: engine)
+        addDefaultInputListener()
     }
 
     /// Stop capturing audio
@@ -106,6 +116,7 @@ class MicrophoneCapture: ObservableObject {
         coalescer.stop()
         cancelTimer()
         awaitingFirstBuffer = false
+        removeDefaultInputListener()
         guard isCapturing else {
             notifyRecoveryIfChanged()
             return
@@ -146,6 +157,7 @@ class MicrophoneCapture: ObservableObject {
             Task { @MainActor in
                 self.bufferArrived(token: token)
                 self.calculateInputLevel(buffer: buffer)
+                self.watchForZeros(buffer: buffer, token: token)
             }
             self.onAudioBuffer?(buffer, time)
         }
@@ -168,6 +180,59 @@ class MicrophoneCapture: ObservableObject {
         if let observer = engineConfigObserver {
             NotificationCenter.default.removeObserver(observer)
             engineConfigObserver = nil
+        }
+    }
+
+    nonisolated private static var defaultInputAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    private func addDefaultInputListener() {
+        removeDefaultInputListener()
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in
+                self?.handleDefaultInputChange()
+            }
+        }
+        var address = Self.defaultInputAddress
+        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
+        if status == noErr {
+            defaultInputListener = block
+        } else {
+            print("⚠️ Could not listen for default input changes (\(status))")
+        }
+    }
+
+    private func removeDefaultInputListener() {
+        guard let block = defaultInputListener else { return }
+        var address = Self.defaultInputAddress
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
+        defaultInputListener = nil
+    }
+
+    /// Goes through the same coalescer as the engine notification, so bursts merge and restarts never overlap.
+    private func handleDefaultInputChange() {
+        // A capturing microphone means a recording is in progress; a stopped one ignores the event.
+        guard isCapturing, DefaultInputChangeDecision.decide(phase: .recording) == .requestRestart else { return }
+        print("⚠️ Default input device changed — re-attach scheduled")
+        apply(coalescer.configChanged(now: now))
+    }
+
+    /// D5: zeros alone never stop the recording; after 30 s of exact zeros ask for ONE re-attach per episode.
+    private func watchForZeros(buffer: AVAudioPCMBuffer, token: Int) {
+        guard isCapturing, token == engineToken, let channels = buffer.floatChannelData else { return }
+        let frames = Int(buffer.frameLength)
+        var allZero = frames > 0
+        for channel in 0..<Int(buffer.format.channelCount) where allZero {
+            allZero = ZeroWatch.isAllZero(UnsafeBufferPointer(start: channels[channel], count: frames))
+        }
+        if zeroWatch.ingest(allZero: allZero, at: now) == .requestReattach {
+            print("⚠️ Microphone delivered only digital zeros for \(Int(ZeroWatch.threshold)) s — attempting one re-attach")
+            apply(coalescer.configChanged(now: now))
         }
     }
 
