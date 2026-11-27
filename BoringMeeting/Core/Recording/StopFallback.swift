@@ -8,12 +8,9 @@ nonisolated enum StopFallbackDecision: Equatable {
 nonisolated enum StopFallback {
     static let minUsableBytes: Int64 = RecordingFolderPolicy.headerOnlyBytes
 
-    /// systemExists: system.caf existed when stopping. mixSucceeded: mix finished without throwing.
-    /// systemBytes: size of system.caf (0 when absent); used only to fall back to system audio when the mic track is unusable.
-    static func decide(systemExists: Bool, mixSucceeded: Bool, micBytes: Int64, systemBytes: Int64 = 0) -> StopFallbackDecision {
-        if !systemExists {
-            return micBytes >= minUsableBytes ? .useNormalFile : .fail
-        }
+    /// Decision when system.caf exists. mixSucceeded: mix finished without throwing.
+    /// systemBytes: size of system.caf; used only to fall back to system audio when the mic track is unusable.
+    static func decide(mixSucceeded: Bool, micBytes: Int64, systemBytes: Int64 = 0) -> StopFallbackDecision {
         if mixSucceeded { return .useNormalFile }
         if micBytes >= minUsableBytes { return .useMicOnly }
         return systemBytes >= minUsableBytes ? .useSystemOnly : .fail
@@ -39,14 +36,11 @@ protocol WriterFinalizing {
 extension AudioFileWriter: WriterFinalizing {}
 
 enum WriterFinalizer {
-    /// Finalizes every writer (a failure of one never skips the others). Returns one entry per writer, nil = success.
-    @discardableResult
-    static func finalizeAll(_ writers: [WriterFinalizing?]) -> [Error?] {
-        writers.map { writer in
-            guard let writer else { return nil }
-            do { try writer.finalize(); return nil } catch {
+    /// Finalizes every writer (a failure of one never skips the others; failures are logged).
+    static func finalizeAll(_ writers: [WriterFinalizing?]) {
+        for case let writer? in writers {
+            do { try writer.finalize() } catch {
                 print("❌ Finalize failed: \(error.localizedDescription)")
-                return error
             }
         }
     }

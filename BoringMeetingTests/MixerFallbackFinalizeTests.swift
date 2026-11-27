@@ -2,7 +2,7 @@ import XCTest
 import AVFoundation
 @testable import BoringMeeting
 
-/// S3: U15/U16 (mixer), U17 (fallback), U19 (finalizeAll), U34/U35 (notification).
+/// Mixer, stop fallback, writer finalization and notification policy.
 final class MixerFallbackFinalizeTests: XCTestCase {
     private var dir: URL!
 
@@ -62,7 +62,7 @@ final class MixerFallbackFinalizeTests: XCTestCase {
         return p
     }
 
-    // MARK: U15
+    // MARK: mixer basics
 
     func testMicShorterThanSystemMixIsSystemLength() async throws {
         let m = try makeFile("mic.caf", rate: 16_000, channels: 1, seconds: 2)
@@ -114,7 +114,7 @@ final class MixerFallbackFinalizeTests: XCTestCase {
         XCTAssertEqual(a.frames, b.frames)
     }
 
-    // MARK: U16
+    // MARK: mixer errors
 
     func testHeaderOnlyMicWithSystemMixesSystemLengthOrThrows() async throws {
         let m = try makeFile("mic.caf", rate: 48_000, channels: 1, seconds: 0)
@@ -126,7 +126,7 @@ final class MixerFallbackFinalizeTests: XCTestCase {
             XCTAssertEqual(Double(f.length) / f.processingFormat.sampleRate, 3, accuracy: 0.05)
         } catch {
             // Throwing is acceptable only if StopFallback then picks system-only.
-            XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: 4096,
+            XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: 4096,
                                                systemBytes: 1_000_000), .useSystemOnly)
         }
     }
@@ -147,24 +147,22 @@ final class MixerFallbackFinalizeTests: XCTestCase {
         } catch {}
     }
 
-    // MARK: U17
+    // MARK: stop fallback
 
     func testSystemOnlyFallbackMatrix() {
         let t = StopFallback.minUsableBytes
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: 4096, systemBytes: t), .useSystemOnly)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: t - 1, systemBytes: 10_000_000), .useSystemOnly)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: 0, systemBytes: t - 1), .fail)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: 0, systemBytes: 0), .fail)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: 0), .fail)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: -1, systemBytes: -1), .fail)
-        // Mic usable still wins; mix ok ignores sizes; no system unchanged.
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: t, systemBytes: t), .useMicOnly)
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: true, micBytes: 0, systemBytes: 0), .useNormalFile)
-        XCTAssertEqual(StopFallback.decide(systemExists: false, mixSucceeded: false, micBytes: 0, systemBytes: t), .fail)
-        XCTAssertEqual(StopFallback.decide(systemExists: false, mixSucceeded: false, micBytes: t), .useNormalFile)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: 4096, systemBytes: t), .useSystemOnly)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: t - 1, systemBytes: 10_000_000), .useSystemOnly)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: 0, systemBytes: t - 1), .fail)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: 0, systemBytes: 0), .fail)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: 0), .fail)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: -1, systemBytes: -1), .fail)
+        // Mic usable still wins; a successful mix ignores sizes.
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: t, systemBytes: t), .useMicOnly)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: true, micBytes: 0, systemBytes: 0), .useNormalFile)
     }
 
-    // MARK: U19
+    // MARK: finalizeAll
 
     private struct Boom: Error {}
     private final class Fake: WriterFinalizing {
@@ -176,36 +174,28 @@ final class MixerFallbackFinalizeTests: XCTestCase {
 
     func testFinalizeAllRunsBothEvenIfFirstThrows() {
         let a = Fake(fails: true), b = Fake(fails: false)
-        let r = WriterFinalizer.finalizeAll([a, b])
-        XCTAssertEqual(a.calls, 1)
-        XCTAssertEqual(b.calls, 1)
-        XCTAssertEqual(r.count, 2)
-        XCTAssertNotNil(r.first ?? nil)
-        XCTAssertNil(r.last ?? nil)
+        WriterFinalizer.finalizeAll([a, b])
+        XCTAssertEqual([a.calls, b.calls], [1, 1])
     }
 
     func testFinalizeAllRunsBothEvenIfSecondThrows() {
         let a = Fake(fails: false), b = Fake(fails: true)
-        let r = WriterFinalizer.finalizeAll([a, b])
+        WriterFinalizer.finalizeAll([a, b])
         XCTAssertEqual([a.calls, b.calls], [1, 1])
-        XCTAssertNil(r.first ?? nil)
-        XCTAssertNotNil(r.last ?? nil)
     }
 
     func testFinalizeAllBothFailAndNilAndEmpty() {
         let a = Fake(fails: true), b = Fake(fails: true)
-        let r = WriterFinalizer.finalizeAll([a, b])
-        XCTAssertEqual(r.compactMap { $0 }.count, 2)
+        WriterFinalizer.finalizeAll([a, b])
+        XCTAssertEqual([a.calls, b.calls], [1, 1])
         let c = Fake(fails: false)
-        let r2 = WriterFinalizer.finalizeAll([nil, c])
-        XCTAssertEqual(r2.count, 2)
-        XCTAssertNil(r2.first ?? nil)
+        WriterFinalizer.finalizeAll([nil, c])
         XCTAssertEqual(c.calls, 1)
-        XCTAssertTrue(WriterFinalizer.finalizeAll([]).isEmpty)
-        XCTAssertEqual(WriterFinalizer.finalizeAll([nil, nil]).compactMap { $0 }.count, 0)
+        WriterFinalizer.finalizeAll([])
+        WriterFinalizer.finalizeAll([nil, nil])
     }
 
-    // MARK: U34 / U35
+    // MARK: notification
 
     func testWriteErrorNotifiesOnlyWhenNotWatching() {
         let r = StopReason.writeError
@@ -232,5 +222,18 @@ final class MixerFallbackFinalizeTests: XCTestCase {
         XCTAssertEqual(w.title, "Recording stopped")
         XCTAssertFalse(w.body.isEmpty)
         XCTAssertFalse(w.body.contains("/"))
+    }
+
+    func testNotificationContentPassesSavedFlagThrough() {
+        let loss = SourceLoss(sources: [.systemAudio], atElapsed: 61)
+        let c = ForcedStopNotificationPolicy.content(for: .sourcesLost(loss), saved: false)
+        XCTAssertEqual(c.title, "Recording stopped")
+        XCTAssertEqual(c.body, SourceLossPolicy.stopMessage(for: loss, saved: false))
+        XCTAssertTrue(c.body.contains(SourceLossPolicy.notSavedSentence), c.body)
+        XCTAssertFalse(c.body.contains("/"), c.body)
+        let s = ForcedStopNotificationPolicy.content(for: .systemSleep(atElapsed: 61), saved: false)
+        XCTAssertEqual(s.body, SourceLossPolicy.sleepStopMessage(atElapsed: 61, saved: false))
+        let w = ForcedStopNotificationPolicy.content(for: .writeError, saved: false)
+        XCTAssertEqual(w.body, ForcedStopNotificationPolicy.content(for: .writeError, saved: true).body)
     }
 }

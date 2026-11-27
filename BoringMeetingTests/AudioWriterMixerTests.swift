@@ -2,8 +2,8 @@ import XCTest
 import AVFoundation
 @testable import BoringMeeting
 
-/// S1 U18: AudioFileWriter converts to the fixed file format. Synthetic buffers, temp dir.
-/// Assumed API (spec section 5 "Writer API change"): `AudioFileWriter(url:sampleRate:channels:)` throws,
+/// AudioFileWriter converts to the fixed file format. Synthetic buffers, temp dir.
+/// Assumed API (writer API): `AudioFileWriter(url:sampleRate:channels:)` throws,
 /// `write(_:at:)`, `finalize()` drains the writer queue, `onFormatRejected`.
 final class AudioWriterMixerTests: XCTestCase {
     private var dir: URL!
@@ -71,7 +71,7 @@ final class AudioWriterMixerTests: XCTestCase {
         }
     }
 
-    // U18: a different rate is converted to the file rate (about 1 s).
+    // A different rate is converted to the file rate (about 1 s).
     func testConvertsFrom16kMono() throws {
         let (w, url) = try newWriter()
         w.write(try makeBuffer(rate: 16_000, channels: 1, frames: 16_000))

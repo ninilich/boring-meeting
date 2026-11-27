@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Semantic color tokens of the compact recorder (spec 4.3). Thin wrapper over the shared `Theme` (same values).
+/// Semantic color tokens of the compact recorder. Thin wrapper over the shared `Theme` (same values).
 struct CompactTheme {
     let scheme: ColorScheme
     let increaseContrast: Bool
@@ -21,7 +21,7 @@ struct CompactTheme {
     func chip(hover: Bool) -> Color { theme.color(hover ? .chipHover : .chip) }
 }
 
-/// Round record/stop button (spec 4.2). Pure presentation: no knowledge of recording managers.
+/// Round record/stop button. Pure presentation: no knowledge of recording managers.
 struct CompactRecordButton: View {
     let state: CompactRecorderState
     let appearance: CompactAppearance
@@ -135,7 +135,7 @@ struct CompactRingView: View {
     }
 }
 
-/// Five level bars (spec 4.1). `level` is 0...1; lit count comes from `LevelMeter`.
+/// Five level bars. `level` is 0...1; lit count comes from `LevelMeter`.
 struct CompactLevelBars: View {
     let level: Double
     let metrics: CompactMetrics

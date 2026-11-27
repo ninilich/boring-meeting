@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// T11 (spec 2.6, D4).
+/// Recording time formatting.
 final class RecordingTimeFormatTests: XCTestCase {
 
     private func f(_ t: TimeInterval) -> String { RecordingTimeFormat.mainTimer(t) }
@@ -49,5 +49,16 @@ final class RecordingTimeFormatTests: XCTestCase {
         XCTAssertEqual(f(359_999.5), "99:59:59")
         XCTAssertEqual(f(0.4), "00:00")
         XCTAssertEqual(f(.leastNonzeroMagnitude), "00:00")
+    }
+
+    func testMaxSecondsCapBoundary() {
+        XCTAssertEqual(RecordingTimeFormat.maxSeconds, 359_999)
+        XCTAssertEqual(RecordingTimeFormat.mainTimer(RecordingTimeFormat.maxSeconds), "99:59:59")
+        XCTAssertEqual(RecordingTimeFormat.mainTimer(RecordingTimeFormat.maxSeconds - 1), "99:59:58")
+        XCTAssertEqual(RecordingTimeFormat.mainTimer(RecordingTimeFormat.maxSeconds + 1), "99:59:59")
+        XCTAssertEqual(CompactRecorderState.formatElapsed(RecordingTimeFormat.maxSeconds), "99:59:59")
+        XCTAssertEqual(CompactRecorderState.formatElapsed(RecordingTimeFormat.maxSeconds - 1), "99:59:58")
+        XCTAssertEqual(CompactRecorderState.formatElapsed(RecordingTimeFormat.maxSeconds + 1), "99:59:59")
+        XCTAssertEqual(CompactRecorderState.formatElapsed(1e15), "99:59:59")
     }
 }

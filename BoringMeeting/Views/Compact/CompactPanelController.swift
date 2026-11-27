@@ -35,7 +35,7 @@ private struct CompactPanelRoot: View {
 }
 
 /// Owns the compact panel. Driven by plain inputs and closures: it knows nothing about AppDelegate or the
-/// recording managers (spec 3.4, 3.7). The owner keeps it for the app lifetime and calls `tearDown()` on
+/// recording managers. The owner keeps it for the app lifetime and calls `tearDown()` on
 /// termination; after that every input is a no-op.
 @MainActor
 final class CompactPanelController {
@@ -125,7 +125,7 @@ final class CompactPanelController {
         updateLevelSubscription()
     }
 
-    /// Live resize keeping the anchor corner (spec 6.4). Deferred while a drag is in progress.
+    /// Live resize keeping the anchor corner. Deferred while a drag is in progress.
     func applyScale(_ scale: Double) {
         guard !isTornDown else { return }
         requestedScale = CompactScale.sanitized(scale)
@@ -182,7 +182,7 @@ final class CompactPanelController {
                       height: CompactMetrics.snapped(m.panelSize.height, backingScale: backingScale))
     }
 
-    /// Steps 1-5 of spec 6.4: effective scale for the current screen, resize around the anchor corner, clamp.
+    /// Effective scale for the current screen, resize around the anchor corner, clamp.
     private func relayout() {
         guard downMouse == nil else { pendingRelayout = true; return }
         pendingRelayout = false

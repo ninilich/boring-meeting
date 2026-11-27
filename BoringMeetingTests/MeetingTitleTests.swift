@@ -73,6 +73,7 @@ final class MeetingTitleTests: XCTestCase {
         XCTAssertEqual(n(nfd), nfd)
     }
     func testCyrillicAndCJK() {
+        // Cyrillic fixture for Unicode trimming}
         XCTAssertEqual(n(" Встреча команды "), "Встреча команды")
         XCTAssertEqual(n("会议记录"), "会议记录")
     }

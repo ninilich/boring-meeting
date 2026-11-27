@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// SwiftUI facade over the pure `BMPalette` (spec 3.2). Light/dark and Increase Contrast come from the environment.
+/// SwiftUI facade over the pure `BMPalette`. Light/dark and Increase Contrast come from the environment.
 struct Theme: Equatable {
     let scheme: ColorScheme
     let increaseContrast: Bool
@@ -111,7 +111,7 @@ private struct BMSurfaceModifier: ViewModifier {
 }
 
 extension View {
-    /// Fill, corner radius and Increase Contrast border of a shared surface kind (spec 3.3).
+    /// Fill, corner radius and Increase Contrast border of a shared surface kind.
     func bmSurface(_ kind: SurfaceKind) -> some View {
         modifier(BMSurfaceModifier(kind: kind))
     }

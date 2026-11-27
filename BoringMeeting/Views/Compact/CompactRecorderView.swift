@@ -7,7 +7,7 @@ struct CompactAccessibilityFlags: Equatable {
     var increaseContrast = false
 }
 
-/// Capsule layout of the compact recorder (spec 4). Plain inputs only: the panel shell (S4) owns the window,
+/// Capsule layout of the compact recorder. Plain inputs only: the panel shell owns the window,
 /// material and wiring.
 struct CompactRecorderView: View {
     let state: CompactRecorderState
@@ -16,7 +16,7 @@ struct CompactRecorderView: View {
     let metrics: CompactMetrics
     /// nil = read Reduce Motion / Reduce Transparency / Increase Contrast from the environment.
     var accessibilityOverride: CompactAccessibilityFlags?
-    /// false: no material, tint, hairline or clip; the S4 panel shell (NSVisualEffectView) provides them.
+    /// false: no material, tint, hairline or clip; the panel shell (NSVisualEffectView) provides them.
     var showsChrome: Bool = true
     /// A source is being re-attached: while recording, a short caption replaces the level bars.
     var isReconnecting: Bool = false
@@ -72,7 +72,7 @@ struct CompactRecorderView: View {
 
     // MARK: Background
 
-    /// PLACEHOLDER (S4 replaces this): the real panel uses an NSVisualEffectView with a capsule mask behind this
+    /// Placeholder: the real panel uses an NSVisualEffectView with a capsule mask behind this
     /// view. Here `Material` stands in, or an opaque color with Reduce Transparency.
     @ViewBuilder
     private func placeholderBackground(appearance: CompactAppearance, theme: CompactTheme,

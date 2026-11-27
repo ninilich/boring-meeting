@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Main-window Start/Stop control (spec 2, layout S). The whole 72 pt rounded rectangle is ONE button; the
+/// Main-window Start/Stop control. The whole 72 pt rounded rectangle is ONE button; the
 /// device warning is a sibling column outside its hit area and only shown while recording.
 /// Pure presentation: no knowledge of recording managers.
 struct StartStopButton: View {
@@ -278,7 +278,7 @@ struct StartStopButton: View {
     }
 }
 
-/// Five level bars, 4 pt wide, gap 2, max 14 pt (spec 2.2; the compact bars are 3/2/10).
+/// Five level bars, 4 pt wide, gap 2, max 14 pt (the compact bars are 3/2/10).
 private struct LevelBars: View {
     let level: Double
     let onColor: Color

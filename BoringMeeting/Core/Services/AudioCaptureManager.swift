@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Combine
+import os
 
 /// Manages dual audio recording (microphone + system audio)
 /// Records to folder structure: recording_<timestamp>/mic.caf, system.caf, mixed.caf
@@ -52,8 +53,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
     var onCaptureIssue: ((CaptureIssue) -> Void)?
 
     private var sourceHealthTimer: Timer?
-    private var lastMicBufferAt: Date?
-    private var lastSystemBufferAt: Date?
+    /// Written from the audio / ScreenCaptureKit queues on every buffer, read on the main actor by the health timer:
+    /// lock-protected so the two never race (a lock plus a plain `Date` store: no allocation per buffer).
+    private let lastMicBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    private let lastSystemBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private var monitorSystemSource = false
     /// Sources already reported as lost, with the moment (seconds since start) each went away. Reset per recording.
     private var lostSources: [CaptureSource: TimeInterval] = [:]
@@ -106,7 +109,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             throw AudioCaptureError.invalidAudioFormat
         }
         
-        // Step 3: Try to create system audio capture (graceful degradation if fails)
+        // Step 3: Try to create system audio capture (system audio is optional)
         let system = SystemAudioCapture()
         systemCapture = system
         
@@ -164,8 +167,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
         }
         
         // Step 6: Setup audio callbacks
+        let micClock = lastMicBufferAt
         mic.onAudioBuffer = { [weak self, weak micWriter] buffer, time in
-            self?.lastMicBufferAt = Date()
+            micClock.withLock { $0 = Date() }
             micWriter?.write(buffer, at: time)
 
             Task { @MainActor in
@@ -174,7 +178,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         }
 
         mic.onConfigurationChanged = { [weak self] in
-            self?.lastMicBufferAt = Date()
+            self?.lastMicBufferAt.withLock { $0 = Date() }
             self?.micLostAt = nil
         }
 
@@ -193,15 +197,16 @@ class AudioCaptureManager: NSObject, ObservableObject {
         
         // Setup system audio callback only if available
         if let system = systemCapture {
-            system.onAudioBuffer = { [weak self, weak systemWriter] buffer, time in
-                self?.lastSystemBufferAt = Date()
+            let systemClock = lastSystemBufferAt
+            system.onAudioBuffer = { [weak systemWriter] buffer, time in
+                systemClock.withLock { $0 = Date() }
                 systemWriter?.write(buffer, at: time)
             }
 
             // Re-attach gave up: the existing stop path takes over.
             system.onStreamFailed = { [weak self] in
                 guard let self else { return }
-                let lostAt = self.systemLostAt ?? self.lastSystemBufferAt ?? Date()
+                let lostAt = self.systemLostAt ?? self.lastSystemBufferAt.withLock { $0 } ?? Date()
                 self.setSystemRecovering(false)
                 self.reportLoss(.systemAudio, at: lostAt)
                 self.systemLostAt = nil
@@ -320,7 +325,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             }
             
             recordingFolderURL = nil
-            switch StopFallback.decide(systemExists: true, mixSucceeded: mixSucceeded, micBytes: micBytes, systemBytes: systemBytes) {
+            switch StopFallback.decide(mixSucceeded: mixSucceeded, micBytes: micBytes, systemBytes: systemBytes) {
             case .useNormalFile: return .saved(mixedURL)
             case .useMicOnly: return .savedMicOnlyAfterMixFailure(micURL)
             case .useSystemOnly: return .savedSystemOnlyAfterMixFailure(systemURL)
@@ -370,8 +375,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
         monitorSystemSource = systemAvailable
 
         let now = Date()
-        lastMicBufferAt = now
-        lastSystemBufferAt = systemAvailable ? now : nil
+        lastMicBufferAt.withLock { $0 = now }
+        lastSystemBufferAt.withLock { $0 = systemAvailable ? now : nil }
 
         sourceHealthTimer?.invalidate()
         sourceHealthTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -387,10 +392,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
         micRecovering = recovering
         micRecoveringSince = recovering ? ProcessInfo.processInfo.systemUptime : nil
         if recovering {
-            micLostAt = lastMicBufferAt ?? Date()
+            micLostAt = lastMicBufferAt.withLock { $0 } ?? Date()
         } else {
             // micLostAt stays: `onEngineFailed` follows the "not recovering" report and reads it
-            lastMicBufferAt = Date()
+            lastMicBufferAt.withLock { $0 = Date() }
         }
         updateReconnecting()
     }
@@ -400,10 +405,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
         systemRecovering = recovering
         systemRecoveringSince = recovering ? ProcessInfo.processInfo.systemUptime : nil
         if recovering {
-            systemLostAt = lastSystemBufferAt ?? Date()
+            systemLostAt = lastSystemBufferAt.withLock { $0 } ?? Date()
         } else {
             systemLostAt = nil
-            lastSystemBufferAt = Date()
+            lastSystemBufferAt.withLock { $0 = Date() }
         }
         updateReconnecting()
     }
@@ -435,8 +440,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
 
         let stale = SourceLossPolicy.staleSources(
             now: Date(),
-            lastMic: lastMicBufferAt,
-            lastSystem: lastSystemBufferAt,
+            lastMic: lastMicBufferAt.withLock { $0 },
+            lastSystem: lastSystemBufferAt.withLock { $0 },
             monitorSystem: monitorSystemSource,
             micRecovering: micRecovering,
             systemRecovering: systemRecovering,

@@ -2,8 +2,8 @@ import XCTest
 import AVFoundation
 @testable import BoringMeeting
 
-/// S5 U26-U29: pure `GapFiller` and timestamp gap filling in `AudioFileWriter`.
-/// Spec: device-change-resilience.md "Option B". Threshold 0.25 s (strict >), maxGap 4 h, chunks <= 1 s.
+/// Pure `GapFiller` and timestamp gap filling in `AudioFileWriter`.
+/// Threshold 0.25 s (strict >), GapFiller.maxGap as the clock-anomaly bound, chunks <= 1 s.
 final class GapFillerTests: XCTestCase {
     private let rate = 48_000.0
 
@@ -17,7 +17,7 @@ final class GapFillerTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(n - Int64(expected)), tol, "frames \(n) vs \(expected)", file: file, line: line)
     }
 
-    // MARK: U26 decide
+    // MARK: decide
 
     func testConstants() {
         XCTAssertEqual(GapFiller.threshold, 0.25)
@@ -119,7 +119,7 @@ final class GapFillerTests: XCTestCase {
         XCTAssertFalse(GapFiller.isUsable(presentation: 1, host: -1))
     }
 
-    // MARK: U27 chunks
+    // MARK: chunks
 
     func testChunksSplit() {
         XCTAssertEqual(GapFiller.chunks(120_000, maxChunk: 48_000), [48_000, 48_000, 24_000])
@@ -145,7 +145,7 @@ final class GapFillerTests: XCTestCase {
     }
 }
 
-/// U28/U29: writer with timestamps. Synthetic buffers, temp dir, injected host times.
+/// Writer with timestamps. Synthetic buffers, temp dir, injected host times.
 final class GapFillerWriterTests: XCTestCase {
     private var dir: URL!
 
@@ -191,7 +191,7 @@ final class GapFillerWriterTests: XCTestCase {
         return (0..<Int(b.frameLength)).map { p[0][$0] }
     }
 
-    // U28
+    // gap filling
     func testGapIsFilledWithSilence() throws {
         let (w, url) = try newWriter()
         let t0 = 1_000.0
@@ -318,7 +318,7 @@ final class GapFillerWriterTests: XCTestCase {
         XCTAssertEqual(try length(url), 96_000, "short duplicates by timestamp must be dropped")
     }
 
-    // U29
+    // timestamps
     func testInvalidHostTimeIsPlainAppend() throws {
         let (w, url) = try newWriter()
         let invalid = AVAudioTime(sampleTime: 12_345, atRate: 48_000) // isHostTimeValid == false

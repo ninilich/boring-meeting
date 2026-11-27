@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum RecordingTimeFormat {
-    private static let maxSeconds: TimeInterval = 359_999
+    static let maxSeconds: TimeInterval = 359_999
 
     /// MM:SS below one hour, H:MM:SS from one hour. Fractions truncate. NaN, infinite and negative -> "00:00".
     /// Values above 359_999 s show "99:59:59".

@@ -5,7 +5,7 @@ final class MeetingAccessibilityTests: XCTestCase {
     private let allStatuses: [TranscriptionStatus] = [.notStarted, .inProgress, .completed, .failed]
     private let allPhases: [RecordingPhase] = [.idle, .starting, .recording, .stopping]
 
-    // MARK: statusText (D8)
+    // MARK: statusText
 
     func testStatusTextNotQueued() {
         XCTAssertEqual(MeetingAccessibility.statusText(.completed, isQueued: false), "Transcribed")
@@ -22,7 +22,7 @@ final class MeetingAccessibilityTests: XCTestCase {
         }
     }
 
-    // MARK: rowLabel (D8)
+    // MARK: rowLabel
 
     private func label(_ title: String = "Standup", date: String = "Nov 19, 2026",
                        duration: String = "12:34", status: TranscriptionStatus = .completed,
@@ -105,7 +105,7 @@ final class MeetingAccessibilityTests: XCTestCase {
         XCTAssertEqual(label("Queued", status: .completed), "Queued, Nov 19, 2026, 12:34, Transcribed")
     }
 
-    // MARK: recordingButtonValue (D9)
+    // MARK: recordingButtonValue
 
     func testRecordingButtonValueRecording() {
         XCTAssertEqual(MeetingAccessibility.recordingButtonValue(phase: .recording, elapsed: "05:12"), "Recording, 05:12")

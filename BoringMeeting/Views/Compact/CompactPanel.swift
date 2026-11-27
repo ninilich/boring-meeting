@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Floating, non-activating panel of the compact recorder (spec 3.4). It never becomes key or main and never
-/// activates the app. `sharingType` is intentionally left at the AppKit default (decision D2).
+/// Floating, non-activating panel of the compact recorder. It never becomes key or main and never
+/// activates the app. `sharingType` is intentionally left at the AppKit default.
 final class CompactPanel: NSPanel {
     init(contentSize: CGSize) {
         super.init(contentRect: CGRect(origin: .zero, size: contentSize),
@@ -43,7 +43,7 @@ private final class PassthroughView: NSView {
 }
 
 /// Content of the panel: material (or an opaque capsule with Reduce Transparency), tint, hosted SwiftUI view and
-/// the hairline border (spec 4.3). Everything is a sibling layer so the capsule mask only has to clip the blur.
+/// the hairline border. Everything is a sibling layer so the capsule mask only has to clip the blur.
 final class CompactShellView: NSView {
     private let effectView = NSVisualEffectView()
     private let solidView = PassthroughView()
@@ -87,7 +87,7 @@ final class CompactShellView: NSView {
     }
 
     /// Re-applies shape, material and colors. Call after every size, scale, appearance or setting change.
-    /// `fill` is the resolved capsule fill for the current state (idle is faintly green, spec 2.7).
+    /// `fill` is the resolved capsule fill for the current state (idle is faintly green).
     func apply(size: CGSize, cornerRadius: CGFloat, appearance: CompactAppearance, fill: CompactCapsuleFill,
                increaseContrast: Bool, reduceMotion: Bool, backingScale: CGFloat) {
         let theme = Theme(scheme: isDarkAppearance ? .dark : .light, increaseContrast: increaseContrast)

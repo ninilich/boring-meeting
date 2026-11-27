@@ -88,7 +88,7 @@ nonisolated enum CompactRecorderState: Equatable {
     /// finite values above 99 hours show 99:59:59.
     static func formatElapsed(_ elapsed: TimeInterval) -> String {
         guard elapsed.isFinite, elapsed > 0 else { return "0:00" }
-        let total = Int(min(elapsed, 359_999))
+        let total = Int(min(elapsed, RecordingTimeFormat.maxSeconds))
         let h = total / 3600, m = (total % 3600) / 60, s = total % 60
         if h > 0 { return String(format: "%ld:%02ld:%02ld", h, m, s) }
         return String(format: "%ld:%02ld", m, s)

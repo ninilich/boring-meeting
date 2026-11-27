@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// S2 of device-change-resilience: MicRestartCoalescer state machine (U5-U10) and ReconnectHint (U30).
+/// MicRestartCoalescer state machine and ReconnectHint.
 /// Pure and deterministic: time is passed in as plain TimeInterval values, no sleeps.
 final class MicRestartCoalescerTests: XCTestCase {
 
@@ -23,7 +23,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertEqual(C.backoff, [0.5, 1.0, 2.0])
     }
 
-    // MARK: U5 happy path
+    // MARK: happy path
 
     func testInitialStateIsIdleAndNotRecovering() {
         let c = C()
@@ -66,7 +66,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertEqual(c.deadlineReached(now: 0.5), .restartNow)
     }
 
-    // MARK: U6 burst / debounce
+    // MARK: burst / debounce
 
     func testBurstMovesDeadlineAndNeverDropsEvent() {
         var c = C()
@@ -118,7 +118,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertEqual(c.state, .idle)
     }
 
-    // MARK: U7 backoff and give-up
+    // MARK: backoff and give-up
 
     func testFailuresFollowBackoffThenGiveUp() {
         var (c, t) = restartingAt(0)          // fires at 0.5, attempt 0
@@ -175,7 +175,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertEqual(c.state, .waiting(until: 50.5, attempt: 0))
     }
 
-    // MARK: U8 event during restarting
+    // MARK: event during restarting
 
     func testEventDuringRestartingMarksPendingWithoutAction() {
         var (c, t) = restartingAt(0)
@@ -207,7 +207,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertEqual(c.state, .waiting(until: done + C.backoff[0], attempt: 1))
     }
 
-    // MARK: U9 stop
+    // MARK: stop
 
     func testStopFromIdle() {
         var c = C()
@@ -261,7 +261,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertFalse(c.isRecovering, file: file, line: line)
     }
 
-    // MARK: U10 stale trigger
+    // MARK: stale trigger
 
     func testSourceStaleWhenIdleStartsRebuild() {
         var c = C()
@@ -322,7 +322,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertFalse(c.isRecovering)
     }
 
-    // MARK: U11 staleSources
+    // MARK: staleSources
 
     private func stale(lastMic: TimeInterval?, lastSystem: TimeInterval?, monitorSystem: Bool = true,
                        micRecovering: Bool = false, systemRecovering: Bool = false) -> Set<CaptureSource> {
@@ -403,7 +403,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         }
     }
 
-    // MARK: U30 ReconnectHint
+    // MARK: ReconnectHint
 
     func testHintNilSinceIsFalse() {
         XCTAssertFalse(ReconnectHint.shouldShow(recoveringSince: nil, now: 100))
@@ -457,7 +457,7 @@ final class MicRestartCoalescerTests: XCTestCase {
         XCTAssertFalse(ReconnectHint.shouldShow(recoveringSince: since, now: 2.8))
     }
 
-    // MARK: U31 isVisible
+    // MARK: isVisible
 
     func testIsVisibleNotRecordingIsFalse() {
         XCTAssertFalse(ReconnectHint.isVisible(recovering: true, since: 0, now: 5, phaseIsRecording: false))

@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// S6 of device-change-resilience: ZeroWatch (D5) and DefaultInputChangeDecision.
+/// ZeroWatch: detects a microphone that delivers only digital zeros.
 /// Pure and deterministic: time and buffers are injected.
 final class ZeroWatchTests: XCTestCase {
 
@@ -153,22 +153,6 @@ final class ZeroWatchTests: XCTestCase {
     func testIsAllZeroNonZeroAtEitherEnd() {
         XCTAssertFalse(zeroAllZero([0.5, 0, 0]))
         XCTAssertFalse(zeroAllZero([0, 0, 0.5]))
-    }
-
-    // MARK: DefaultInputChangeDecision
-
-    func testDecisionRequestsRestartOnlyWhileRecording() {
-        XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .recording), .requestRestart)
-        XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .idle), .ignore)
-        XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .starting), .ignore)
-        XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .stopping), .ignore)
-    }
-
-    func testDecisionIsRepeatable() {
-        for _ in 0..<3 {
-            XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .recording), .requestRestart)
-            XCTAssertEqual(DefaultInputChangeDecision.decide(phase: .stopping), .ignore)
-        }
     }
 
     // MARK: coalescer integration

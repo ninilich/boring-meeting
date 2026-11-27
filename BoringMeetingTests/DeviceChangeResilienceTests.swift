@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// S1 of device-change-resilience: pure MicFormatPlan decisions (U1-U4).
+/// Pure MicFormatPlan decisions.
 final class DeviceChangeResilienceTests: XCTestCase {
     private func spec(_ rate: Double, _ ch: UInt32) -> AudioFormatSpec {
         AudioFormatSpec(sampleRate: rate, channels: ch)
@@ -14,7 +14,7 @@ final class DeviceChangeResilienceTests: XCTestCase {
         XCTAssertEqual(MicFormatPlan.supportedRates, 8_000...192_000)
     }
 
-    // MARK: U1 fileSpec
+    // MARK: fileSpec
 
     func testFileSpecKeepsMono() {
         XCTAssertEqual(MicFormatPlan.fileSpec(forStart: spec(48_000, 1)), spec(48_000, 1))
@@ -38,7 +38,7 @@ final class DeviceChangeResilienceTests: XCTestCase {
         XCTAssertNil(MicFormatPlan.fileSpec(forStart: spec(.infinity, 1)))
     }
 
-    // MARK: U2 decide
+    // MARK: decide
 
     func testDecideEqualIsDirect() {
         XCTAssertEqual(MicFormatPlan.decide(file: spec(48_000, 1), incoming: spec(48_000, 1)), .direct)
@@ -94,7 +94,7 @@ final class DeviceChangeResilienceTests: XCTestCase {
         XCTAssertEqual(a, b)
     }
 
-    // MARK: U3 channelMap
+    // MARK: channelMap
 
     func testChannelMapAllCombinations() {
         for inCh in UInt32(1)...8 {
@@ -115,7 +115,7 @@ final class DeviceChangeResilienceTests: XCTestCase {
         }
     }
 
-    // MARK: U4 outputCapacity
+    // MARK: outputCapacity
 
     func testOutputCapacityUpsample() {
         XCTAssertGreaterThanOrEqual(MicFormatPlan.outputCapacity(inputFrames: 4096, inRate: 16_000, outRate: 48_000), 12_288)

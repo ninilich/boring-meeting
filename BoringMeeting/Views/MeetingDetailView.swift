@@ -265,7 +265,7 @@ struct MeetingDetailView: View {
                         TextEditor(text: .constant(meeting.transcript))
                             .font(.body)
                             .scrollContentBackground(.hidden)
-                            // Opaque system text background, never material (spec 5.2).
+                            // Opaque system text background, never material.
                             .bmSurface(.readingPane)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

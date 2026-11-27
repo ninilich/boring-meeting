@@ -153,11 +153,12 @@ class MicrophoneCapture: ObservableObject {
         let token = engineToken
         input.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, time in
             guard let self else { return }
-            // Same hop to the main actor as before; the buffer-arrived check rides on it (nothing new on this thread).
+            // The zero check runs here (no allocation, early exit); the main actor only gets the verdict.
+            let allZero = Self.isAllZero(buffer)
             Task { @MainActor in
                 self.bufferArrived(token: token)
                 self.calculateInputLevel(buffer: buffer)
-                self.watchForZeros(buffer: buffer, token: token)
+                self.watchForZeros(allZero: allZero, token: token)
             }
             self.onAudioBuffer?(buffer, time)
         }
@@ -216,20 +217,15 @@ class MicrophoneCapture: ObservableObject {
 
     /// Goes through the same coalescer as the engine notification, so bursts merge and restarts never overlap.
     private func handleDefaultInputChange() {
-        // A capturing microphone means a recording is in progress; a stopped one ignores the event.
-        guard isCapturing, DefaultInputChangeDecision.decide(phase: .recording) == .requestRestart else { return }
+        guard isCapturing else { return }
         print("⚠️ Default input device changed — re-attach scheduled")
         apply(coalescer.configChanged(now: now))
     }
 
-    /// D5: zeros alone never stop the recording; after 30 s of exact zeros ask for ONE re-attach per episode.
-    private func watchForZeros(buffer: AVAudioPCMBuffer, token: Int) {
-        guard isCapturing, token == engineToken, let channels = buffer.floatChannelData else { return }
-        let frames = Int(buffer.frameLength)
-        var allZero = frames > 0
-        for channel in 0..<Int(buffer.format.channelCount) where allZero {
-            allZero = ZeroWatch.isAllZero(UnsafeBufferPointer(start: channels[channel], count: frames))
-        }
+    /// Zeros alone never stop the recording; after 30 s of exact zeros ask for ONE re-attach per episode.
+    /// `allZero` is computed on the tap thread; only the verdict reaches the main actor.
+    private func watchForZeros(allZero: Bool, token: Int) {
+        guard isCapturing, token == engineToken else { return }
         if zeroWatch.ingest(allZero: allZero, at: now) == .requestReattach {
             print("⚠️ Microphone delivered only digital zeros for \(Int(ZeroWatch.threshold)) s — attempting one re-attach")
             apply(coalescer.configChanged(now: now))
@@ -368,6 +364,17 @@ class MicrophoneCapture: ObservableObject {
         let action = coalescer.restartFinished(success: success, now: now)
         if success { onConfigurationChanged?() }
         apply(action)
+    }
+
+    /// True when every sample of every channel is exactly zero (no frames or no float data: false).
+    nonisolated private static func isAllZero(_ buffer: AVAudioPCMBuffer) -> Bool {
+        guard let channels = buffer.floatChannelData else { return false }
+        let frames = Int(buffer.frameLength)
+        guard frames > 0 else { return false }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            if !ZeroWatch.isAllZero(UnsafeBufferPointer(start: channels[channel], count: frames)) { return false }
+        }
+        return true
     }
 
     private func calculateInputLevel(buffer: AVAudioPCMBuffer) {

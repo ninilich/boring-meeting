@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// S4 of device-change-resilience: SystemRestartPolicy reducer (U21-U25, L8).
+/// SystemRestartPolicy reducer.
 /// Pure and deterministic: time is injected, no sleeps, no ScreenCaptureKit.
 ///
 /// API under test (SystemRestartPolicy.swift): `isRestartable(code: Int?)`, `streamStopped(code:now:)`,
@@ -24,7 +24,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         return (p, fire)
     }
 
-    // MARK: constants / U24
+    // MARK: constants
 
     func testConstants() {
         XCTAssertEqual(P.settle, 0.5)
@@ -40,7 +40,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         XCTAssertFalse(P.isRestartable(code: missingEntitlements))
     }
 
-    // MARK: U21 / L8
+    // MARK: restart triggers
 
     func testInitialNotRecovering() {
         XCTAssertFalse(P().isRecovering)
@@ -79,7 +79,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         XCTAssertFalse(p.isRecovering)
     }
 
-    // MARK: restartable vs permission (L8)
+    // MARK: restartable vs permission
 
     func testPermissionDeniedGivesUpImmediately() {
         for code in [userDeclined, missingEntitlements] {
@@ -89,7 +89,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: U22 backoff
+    // MARK: backoff
 
     func testFailuresFollowBackoffThenGiveUp() {
         var (p, t) = startingAfterStop(at: 0)
@@ -167,7 +167,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: U23 stop
+    // MARK: stop
 
     func testStopFromRunningAndWaitingIsTerminal() {
         var running = P()
@@ -209,7 +209,7 @@ final class SystemRestartPolicyTests: XCTestCase {
         XCTAssertEqual(p.streamStopped(code: systemStopped, now: 1), .none)
     }
 
-    // MARK: U25 stale
+    // MARK: stale
 
     func testStaleWhileRunningStartsRestartAndWhileRecoveringDoesNothing() {
         var p = P()

@@ -394,23 +394,19 @@ final class StopFallbackTests: XCTestCase {
     func testFullMatrix() {
         let t = StopFallback.minUsableBytes
         let sizes: [Int64] = [0, t - 1, t, t + 1, 10_000_000]
-        for systemExists in [false, true] {
-            for mixOK in [false, true] {
-                for bytes in sizes {
-                    let usable = bytes >= t
-                    let expected: StopFallbackDecision
-                    if !systemExists { expected = usable ? .useNormalFile : .fail }
-                    else if mixOK { expected = .useNormalFile }
-                    else { expected = usable ? .useMicOnly : .fail }
-                    XCTAssertEqual(StopFallback.decide(systemExists: systemExists, mixSucceeded: mixOK, micBytes: bytes),
-                                   expected, "sys \(systemExists) mix \(mixOK) bytes \(bytes)")
-                }
+        for mixOK in [false, true] {
+            for bytes in sizes {
+                let expected: StopFallbackDecision
+                if mixOK { expected = .useNormalFile }
+                else { expected = bytes >= t ? .useMicOnly : .fail }
+                XCTAssertEqual(StopFallback.decide(mixSucceeded: mixOK, micBytes: bytes),
+                               expected, "mix \(mixOK) bytes \(bytes)")
             }
         }
     }
 
     func testNegativeBytesTreatedAsUnusable() {
-        XCTAssertEqual(StopFallback.decide(systemExists: true, mixSucceeded: false, micBytes: -1), .fail)
+        XCTAssertEqual(StopFallback.decide(mixSucceeded: false, micBytes: -1), .fail)
     }
 
     func testResultEquality() {

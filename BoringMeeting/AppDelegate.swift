@@ -47,6 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             isRecording = phase.showsAsRecording
             isFinalizingRecording = phase.isFinalizing
             transcriptionManager.isCaptureBusy = phase.isActive
+            updateRecordingSleepActivity()
             updateMenu()
             syncMenuBarIconVisibility()
         }
@@ -55,6 +56,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     private var stopTask: Task<Void, Never>?
     private var screenAccessRequested = false
     private var powerOffNotified = false
+    private var powerOffResetTask: Task<Void, Never>?
+    /// Keeps the Mac awake while a recording is active (start, recording and the whole stop pipeline). At most one.
+    private var recordingSleepActivity: NSObjectProtocol?
+    /// A capture issue that arrived while the phase was still `.starting`; replayed once the recording is running.
+    private var earlyCaptureIssue: CaptureIssue?
     private var terminationReplied = OneShotFlag()
     private var terminationPending = false
 
@@ -109,7 +115,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     /// Reopens the main scene when the window is gone (captured from ContentView's openWindow action)
     var openMainWindowAction: (() -> Void)?
     
-    // Compact mode (floating recorder). Not persisted: the app always launches in `.full` (spec D4).
+    // Compact mode (floating recorder). Not persisted: the app always launches in `.full`.
     @Published private(set) var compactMode: CompactMode = .full
     private var compactPanel: CompactPanelController?
     /// Exit while the main window handle was nil: the panel stays until the reopened window registers.
@@ -492,6 +498,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        endRecordingSleepActivity()
         compactPanel?.tearDown()
     }
 
@@ -743,12 +750,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         phase = RecordingPhase.next(phase, event)
     }
 
+    /// Idle: no assertion. Any other phase: exactly one assertion, held until the phase is idle again.
+    private func updateRecordingSleepActivity() {
+        if phase.isActive {
+            guard recordingSleepActivity == nil else { return }
+            recordingSleepActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled],
+                reason: "Recording audio"
+            )
+        } else {
+            endRecordingSleepActivity()
+        }
+    }
+
+    private func endRecordingSleepActivity() {
+        guard let activity = recordingSleepActivity else { return }
+        ProcessInfo.processInfo.endActivity(activity)
+        recordingSleepActivity = nil
+    }
+
     /// Start recording: the capture start runs in a cancellable task with one retry for transient failures.
     private func beginStart() {
         apply(.startRequested)
         recordingDuration = 0
         showRecordingInterruptedAlert = false
         pendingStopReason = nil
+        earlyCaptureIssue = nil
 
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -787,6 +814,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         recordingStartTime = Date()
         recordingDuration = 0
         apply(.startSucceeded)
+        let earlyIssue = earlyCaptureIssue
+        earlyCaptureIssue = nil
 
         if phase == .stopping {
             // Stop was requested while starting: finish the capture that just started.
@@ -802,6 +831,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
                 self?.updateRecordingDuration()
             }
         }
+
+        // A loss reported before the phase became `.recording` was held back; handle it now (it clears itself:
+        // the first handling stops the recording, and the capture manager reports each loss only once).
+        if let earlyIssue { handleCaptureIssue(earlyIssue) }
     }
 
     /// Opt-in: switch to compact mode once a recording has really started.
@@ -831,6 +864,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         print("❌ Failed to start recording: \(error.localizedDescription)")
         let stopWasRequested = phase == .stopping
         startTask = nil
+        earlyCaptureIssue = nil
         recordingTimer?.invalidate()
         recordingTimer = nil
         apply(.startFailed)
@@ -864,7 +898,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     private func runStopPipeline() {
         guard let audioCaptureManager = audioCaptureManager else {
             apply(.stopFinished)
-            presentPendingStopMessage()
+            presentPendingStopMessage(saved: false)
             return
         }
 
@@ -875,29 +909,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         stopTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let result = await audioCaptureManager.stopRecording()
-            self.handleStopResult(result)
+            let saved = self.handleStopResult(result)
             self.recordingStartTime = nil
             self.stopTask = nil
             self.apply(.stopFinished)
-            self.presentPendingStopMessage()
+            self.presentPendingStopMessage(saved: saved)
         }
     }
 
-    /// A forced stop shows its message only after the recording was saved.
-    private func presentPendingStopMessage() {
+    /// A forced stop shows its message (and posts the local notification) only after the stop pipeline finished.
+    /// `saved` is false when the recording could not be saved; the text then makes no "saved" claim.
+    private func presentPendingStopMessage(saved: Bool) {
         guard let reason = pendingStopReason else { return }
         pendingStopReason = nil
-        recordingInterruptedMessage = SourceLossPolicy.message(for: reason)
+        recordingInterruptedMessage = SourceLossPolicy.message(for: reason, saved: saved)
         showRecordingInterruptedAlert = true
+        notifyForcedStopIfNeeded(reason, saved: saved)
     }
 
-    private func handleStopResult(_ result: RecordingStopResult) {
+    /// Returns false when the recording could not be saved.
+    @discardableResult
+    private func handleStopResult(_ result: RecordingStopResult) -> Bool {
         switch result {
         case .saved(let url):
             saveMeeting(audioURL: url, duration: recordingDuration)
             print("✅ Recording saved successfully")
             // A forced stop already posted its own notification
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
+            return true
         case .savedMicOnlyAfterMixFailure(let url):
             saveMeeting(audioURL: url, duration: recordingDuration)
             print("⚠️ Recording saved with microphone track only (mix failed)")
@@ -906,6 +945,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
                 title: "Recording saved without system audio",
                 message: "The microphone and system audio could not be combined, so the meeting contains the microphone track only. The recording was saved."
             )
+            return true
         case .savedSystemOnlyAfterMixFailure(let url):
             saveMeeting(audioURL: url, duration: recordingDuration)
             print("⚠️ Recording saved with system audio track only (mix failed, microphone track unusable)")
@@ -914,12 +954,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
                 title: "Recording saved without the microphone",
                 message: "The microphone track could not be used, so the meeting contains the system audio track only. The recording was saved."
             )
+            return true
         case .failed:
             print("❌ Failed to get recording URL")
             presentInfoAlert(
                 title: "Recording could not be saved",
                 message: "The recording could not be finalized. Any audio that was captured is kept in the recordings folder and listed under unfinished recordings in Settings. Check that the disk has free space and try again."
             )
+            return false
         }
     }
 
@@ -938,6 +980,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             return
         }
 
+        // Reported between the capture becoming active and the phase becoming `.recording`: keep it for the replay.
+        if phase == .starting {
+            if case .sourcesLost(let new) = issue, case .sourcesLost(let held)? = earlyCaptureIssue {
+                earlyCaptureIssue = .sourcesLost(held.merged(with: new))
+            } else if earlyCaptureIssue == nil {
+                earlyCaptureIssue = issue
+            }
+            return
+        }
+
         let captured = audioCaptureManager?.capturedSources ?? []
         guard case .stop(let reason) = SourceLossPolicy.decide(issue: issue, phase: phase, captured: captured) else { return }
 
@@ -945,16 +997,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
 
         updateRecordingDuration()
         pendingStopReason = reason
-        notifyForcedStopIfNeeded(reason)
 
         requestStop()
     }
 
-    private func notifyForcedStopIfNeeded(_ reason: StopReason) {
+    private func notifyForcedStopIfNeeded(_ reason: StopReason, saved: Bool) {
         let mainWindowVisible = compactMode == .full && (recordingsWindow?.isVisible ?? false)
         guard ForcedStopNotificationPolicy.shouldNotify(reason: reason, appIsActive: NSApp.isActive,
                                                         mainWindowVisible: mainWindowVisible) else { return }
-        let content = ForcedStopNotificationPolicy.content(for: reason)
+        let content = ForcedStopNotificationPolicy.content(for: reason, saved: saved)
         deliverNotification(title: content.title, body: content.body)
     }
 
@@ -1400,8 +1451,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     @objc private func handleWillPowerOff() {
         powerOffNotified = true
         // Another app may cancel the shutdown; do not let the flag outlive the attempt.
-        Task { @MainActor [weak self] in
+        powerOffResetTask?.cancel()
+        powerOffResetTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
             self?.powerOffNotified = false
         }
     }

@@ -1,8 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// S3 pure tests: U12, U13, U14, U17 (types only), U20, U32-U34.
-/// Written from the spec only (section 5C/5E/5F, 11).
+/// Pure source-loss policy tests.
 final class SourceLossPolicyTests: XCTestCase {
     private let mic: Set<CaptureSource> = [.microphone]
     private let both: Set<CaptureSource> = [.microphone, .systemAudio]
@@ -11,7 +10,7 @@ final class SourceLossPolicyTests: XCTestCase {
         SourceLoss(sources: s, atElapsed: at)
     }
 
-    // MARK: U12 decide
+    // MARK: decide
 
     func testNonRecordingPhasesIgnoreEverything() {
         let issues: [CaptureIssue] = [.sourcesLost(loss(mic)), .writeError("x"), .willSleep(atElapsed: 5)]
@@ -62,7 +61,7 @@ final class SourceLossPolicyTests: XCTestCase {
         XCTAssertEqual(a, b)
     }
 
-    // MARK: U33 sleep
+    // MARK: sleep
 
     func testWillSleepWhileRecordingStops() {
         XCTAssertEqual(SourceLossPolicy.decide(issue: .willSleep(atElapsed: 754), phase: .recording, captured: both),
@@ -78,7 +77,7 @@ final class SourceLossPolicyTests: XCTestCase {
         XCTAssertEqual(SourceLossPolicy.decide(issue: .willSleep(atElapsed: 20), phase: .idle, captured: both), .ignore)
     }
 
-    // MARK: U13 / U32 messages
+    // MARK: messages
 
     func testStopMessageMic() {
         XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754)),
@@ -110,6 +109,38 @@ final class SourceLossPolicyTests: XCTestCase {
                        "Recording stopped: the Mac went to sleep at 12:34. What was recorded is saved. Start a new recording to continue.")
     }
 
+    func testNotSavedMessagesDropTheSavedClaim() {
+        let ns = SourceLossPolicy.notSavedSentence
+        XCTAssertEqual(ns, "The recording could not be saved completely, check the recordings folder.")
+        let cases: [(String, [String])] = [
+            (SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: false), ["the microphone was lost", "12:34"]),
+            (SourceLossPolicy.stopMessage(for: loss([.systemAudio], 754), saved: false), ["system audio was lost", "12:34"]),
+            (SourceLossPolicy.stopMessage(for: loss(both, 3600), saved: false), ["the microphone and system audio were lost", "1:00:00"]),
+            (SourceLossPolicy.sleepStopMessage(atElapsed: 754, saved: false), ["the Mac went to sleep", "12:34"]),
+            (SourceLossPolicy.message(for: .sourcesLost(loss(mic, 754)), saved: false), ["the microphone was lost", "12:34"]),
+            (SourceLossPolicy.message(for: .systemSleep(atElapsed: 754), saved: false), ["went to sleep", "12:34"]),
+        ]
+        for (text, parts) in cases {
+            XCTAssertTrue(text.contains(ns), text)
+            XCTAssertFalse(text.contains("What was recorded is saved"), text)
+            XCTAssertFalse(text.contains("saved."), text)
+            for part in parts { XCTAssertTrue(text.contains(part), text) }
+        }
+    }
+
+    func testSavedTrueKeepsOldTexts() {
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: true), SourceLossPolicy.stopMessage(for: loss(mic, 754)))
+        XCTAssertEqual(SourceLossPolicy.sleepStopMessage(atElapsed: 5, saved: true), SourceLossPolicy.sleepStopMessage(atElapsed: 5))
+        XCTAssertEqual(SourceLossPolicy.message(for: .systemSleep(atElapsed: 5), saved: true),
+                       SourceLossPolicy.sleepStopMessage(atElapsed: 5))
+        XCTAssertTrue(SourceLossPolicy.message(for: .sourcesLost(loss(mic, 5))).contains(SourceLossPolicy.savedSentence))
+    }
+
+    func testWriteErrorMessageIdenticalEitherWay() {
+        XCTAssertEqual(SourceLossPolicy.message(for: .writeError, saved: false), SourceLossPolicy.message(for: .writeError, saved: true))
+        XCTAssertEqual(SourceLossPolicy.message(for: .writeError, saved: false), SourceLossPolicy.writeErrorMessage)
+    }
+
     func testFormatElapsed() {
         XCTAssertEqual(SourceLossPolicy.formatElapsed(0), "0:00")
         XCTAssertEqual(SourceLossPolicy.formatElapsed(9), "0:09")
@@ -129,7 +160,7 @@ final class SourceLossPolicyTests: XCTestCase {
         _ = SourceLossPolicy.formatElapsed(1e12)
     }
 
-    // MARK: U14 MixPlan
+    // MARK: MixPlan
 
     func testMixPlanLongerTrackWins() {
         XCTAssertEqual(MixPlan.outputFrames(micFrames: 96_000, micRate: 48_000, systemFrames: 240_000, systemRate: 48_000, targetRate: 48_000), 240_000)
@@ -172,7 +203,7 @@ final class SourceLossPolicyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r2, 0)
     }
 
-    // MARK: U17 (types only; the decide() signature for system bytes is not in the spec)
+    // MARK: (types only)
 
     func testSystemOnlyResultCaseExists() {
         let u = URL(fileURLWithPath: "/tmp/a.caf")
@@ -182,7 +213,7 @@ final class SourceLossPolicyTests: XCTestCase {
         XCTAssertNotEqual(StopFallbackDecision.useSystemOnly, .fail)
     }
 
-    // MARK: U34 notification policy
+    // MARK: notification policy
 
     func testNotifyForcedStopsWhenInBackground() {
         let reasons: [StopReason] = [.sourcesLost(loss(mic)), .systemSleep(atElapsed: 5)]
@@ -194,7 +225,7 @@ final class SourceLossPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: D8 / A1
+    // MARK: decision outcomes
 
     func testDecisionHasOnlyIgnoreAndStop() {
         // No "start recording" action exists; every outcome is ignore or stop.
@@ -208,7 +239,7 @@ final class SourceLossPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: U20 orphan regression
+    // MARK: orphan regression
 
     func testForcedStopFolderWithHeaderOnlyMicAndSystemBytesIsKept() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)

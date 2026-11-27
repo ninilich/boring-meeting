@@ -38,7 +38,7 @@ final class TranscriptionManagerTests: XCTestCase {
         return meeting
     }
 
-    // MARK: - 1. S1 recovery
+    // MARK: - 1. recovery
 
     func testSleepRecoveryFailsAllInProgressMeetings() throws {
         let a = try makeMeeting(status: .inProgress, isTranscribed: true)
