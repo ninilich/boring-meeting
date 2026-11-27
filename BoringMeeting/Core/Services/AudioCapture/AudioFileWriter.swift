@@ -29,6 +29,12 @@ class AudioFileWriter {
     /// Last rejected incoming format, so the callback fires once per format, not per buffer. Only touched on `writeQueue`.
     private var lastRejectedSpec: AudioFormatSpec?
 
+    /// Host-clock second that frame 0 of the file corresponds to. Set by the first timed buffer. Only touched on `writeQueue`.
+    private var timelineStart: TimeInterval?
+    /// Audio dropped in a row as overlapping. Only touched on `writeQueue`.
+    private var droppedSeconds: TimeInterval = 0
+    private static let maxDroppedSeconds: TimeInterval = 1
+
     /// Called on the write queue when a buffer fails to write to disk
     var onWriteError: ((Error) -> Void)?
 
@@ -92,6 +98,8 @@ class AudioFileWriter {
             
             isWriting = true
             totalFramesWritten = 0
+            timelineStart = nil
+            droppedSeconds = 0
             
             print("✅ Audio file created: \(fileURL.lastPathComponent)")
             
@@ -101,18 +109,81 @@ class AudioFileWriter {
     }
     
     /// Write audio buffer to file
-    func write(_ buffer: AVAudioPCMBuffer) {
+    /// `time` is the buffer's capture time. With a valid host time, gaps are filled with silence on the
+    /// write queue; without one the buffer is simply appended.
+    func write(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime? = nil) {
         guard isWriting, let file = audioFile else { return }
         guard buffer.frameLength > 0 else { return }
-        
+
+        // Plain value computed here; all gap logic runs on the write queue
+        let seconds: TimeInterval? = {
+            guard let time, time.isHostTimeValid else { return nil }
+            return AVAudioTime.seconds(forHostTime: time.hostTime)
+        }()
+
         writeQueue.async { [weak self] in
-            self?.writeOnQueue(buffer, to: file)
+            self?.writeOnQueue(buffer, at: seconds, to: file)
+        }
+    }
+
+    /// Runs on `writeQueue`. Inserts silence for a timestamp gap, drops overlapping buffers, then writes.
+    private func writeOnQueue(_ buffer: AVAudioPCMBuffer, at seconds: TimeInterval?, to file: AVAudioFile) {
+        if let seconds, seconds.isFinite, seconds >= 0 {
+            let rate = fileSpec.sampleRate
+            let written = Int64(totalFramesWritten)
+            // The first timed buffer anchors the timeline
+            var first = timelineStart ?? (seconds - Double(written) / rate)
+            let gap = seconds - (first + Double(written) / rate)
+            if abs(gap) > GapFiller.maxGap {
+                // Clock anomaly (jump, new stream with a restarted timeline): re-anchor, write without filling
+                first = seconds - Double(written) / rate
+                print("⚠️ Audio timeline re-anchored after a \(String(format: "%.1f", gap))s jump")
+                droppedSeconds = 0
+            }
+            timelineStart = first
+            switch GapFiller.decide(firstTime: first, framesWritten: written, sampleRate: rate, bufferTime: seconds) {
+            case .write:
+                droppedSeconds = 0
+            case .insertSilence(let frames):
+                droppedSeconds = 0
+                insertSilence(frames: frames, file: file)
+            case .dropDuplicate:
+                // Short overlaps are dropped; a persistent backward offset re-anchors instead of dropping the rest
+                droppedSeconds += Double(buffer.frameLength) / max(buffer.format.sampleRate, 1)
+                if droppedSeconds <= Self.maxDroppedSeconds { return }
+                timelineStart = seconds - Double(written) / rate
+                droppedSeconds = 0
+                print("⚠️ Audio timeline re-anchored after dropping overlapping audio")
+            }
+        }
+        writeConverting(buffer, to: file)
+    }
+
+    /// Writes zeros in chunks of at most one second, in the file's processing format (file sample rate).
+    private func insertSilence(frames: Int64, file: AVAudioFile) {
+        let processing = file.processingFormat
+        let maxChunk = Int64(max(processing.sampleRate, 1))
+        let pieces = GapFiller.chunks(frames, maxChunk: maxChunk)
+        guard let first = pieces.first,
+              let silence = AVAudioPCMBuffer(pcmFormat: processing, frameCapacity: AVAudioFrameCount(first)),
+              let data = silence.floatChannelData else { return }
+        for channel in 0..<Int(processing.channelCount) {
+            data[channel].update(repeating: 0, count: Int(silence.frameCapacity))
+        }
+        print("🔇 Filling \(String(format: "%.2f", Double(frames) / processing.sampleRate))s gap with silence")
+        for piece in pieces {
+            silence.frameLength = AVAudioFrameCount(piece)
+            if let error = writeToFile(silence, file: file, reportError: false) {
+                // Report once per fill and stop
+                onWriteError?(error)
+                return
+            }
         }
     }
 
     /// Runs on `writeQueue`. Equal formats go straight to the file (unchanged path);
     /// anything else is converted to the fixed file format first.
-    private func writeOnQueue(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) {
+    private func writeConverting(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) {
         let incoming = buffer.format
         let processing = file.processingFormat
         let incomingSpec = AudioFormatSpec(sampleRate: incoming.sampleRate, channels: incoming.channelCount)
@@ -218,13 +289,17 @@ class AudioFileWriter {
         }
     }
 
-    private func writeToFile(_ buffer: AVAudioPCMBuffer, file: AVAudioFile) {
+    /// Returns the error when the write failed (it is reported through `onWriteError` only if `reportError`).
+    @discardableResult
+    private func writeToFile(_ buffer: AVAudioPCMBuffer, file: AVAudioFile, reportError: Bool = true) -> Error? {
         do {
             try file.write(from: buffer)
             totalFramesWritten += buffer.frameLength
+            return nil
         } catch {
             print("❌ Audio write error: \(error.localizedDescription)")
-            onWriteError?(error)
+            if reportError { onWriteError?(error) }
+            return error
         }
     }
 

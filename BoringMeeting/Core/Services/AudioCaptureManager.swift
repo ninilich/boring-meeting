@@ -166,7 +166,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         // Step 6: Setup audio callbacks
         mic.onAudioBuffer = { [weak self, weak micWriter] buffer, time in
             self?.lastMicBufferAt = Date()
-            micWriter?.write(buffer)
+            micWriter?.write(buffer, at: time)
 
             Task { @MainActor in
                 self?.inputLevel = mic.inputLevel
@@ -195,7 +195,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         if let system = systemCapture {
             system.onAudioBuffer = { [weak self, weak systemWriter] buffer, time in
                 self?.lastSystemBufferAt = Date()
-                systemWriter?.write(buffer)
+                systemWriter?.write(buffer, at: time)
             }
 
             // Re-attach gave up: the existing stop path takes over.

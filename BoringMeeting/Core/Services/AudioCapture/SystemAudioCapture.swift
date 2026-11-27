@@ -6,6 +6,14 @@ import Combine
 /// Captures system audio using ScreenCaptureKit
 @MainActor
 class SystemAudioCapture: NSObject, ObservableObject {
+
+    /// `AVAudioTime` carrying the presentation time as host time; no host time when it is missing or unusable.
+    static func audioTime(presentationSeconds: TimeInterval?) -> AVAudioTime {
+        if let seconds = presentationSeconds, seconds.isFinite, seconds >= 0 {
+            return AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds))
+        }
+        return AVAudioTime(sampleTime: 0, atRate: 48000)
+    }
     
     // MARK: - Published Properties
     
@@ -402,6 +410,9 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
     var onFirstBuffer: (() -> Void)?
     /// Only touched on the serial sample queue.
     private var firstBufferDone = false
+    /// Per stream (one output object per stream). Only touched on the serial sample queue.
+    private var clockChecked = false
+    private var clockUsable = false
     private var convertedBufferCount: Int = 0
     private var conversionWarningCount: Int = 0
     
@@ -417,14 +428,21 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
             return
         }
         
-        // Extract timing information
+        // Extract timing information. The presentation timestamp is on the host clock (like the mic tap time),
+        // so the writer can fill gaps; an invalid one yields a time without host time (plain append).
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let audioTime = AVAudioTime(
-            hostTime: mach_absolute_time(),
-            sampleTime: AVAudioFramePosition(presentationTime.value),
-            atRate: 48000
-        )
-        
+        var presentationSeconds: TimeInterval? = presentationTime.isValid ? presentationTime.seconds : nil
+        if !clockChecked {
+            // Once per stream: is the timestamp on the host clock? If not, append plainly for this stream.
+            clockChecked = true
+            let host = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            let pts = presentationSeconds ?? .nan
+            clockUsable = GapFiller.isUsable(presentation: pts, host: host)
+            print("SCK PTS vs host clock: pts=\(pts)s host=\(host)s usable=\(clockUsable)")
+        }
+        if !clockUsable { presentationSeconds = nil }
+        let audioTime = SystemAudioCapture.audioTime(presentationSeconds: presentationSeconds)
+
         onAudioBuffer?(pcmBuffer, audioTime)
 
         if !firstBufferDone {
