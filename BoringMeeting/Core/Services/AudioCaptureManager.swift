@@ -65,6 +65,12 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private var micRecoveringSince: TimeInterval?
     /// When the microphone went away: the last buffer before the recovery started (first event or stale trigger)
     private var micLostAt: Date?
+
+    /// System audio re-attach in progress (separate from the microphone; the stale check is skipped while true)
+    private var systemRecovering = false
+    private var systemRecoveringSince: TimeInterval?
+    /// When system audio went away: the last buffer before the recovery started
+    private var systemLostAt: Date?
     
     // MARK: - Public Methods
     
@@ -191,6 +197,19 @@ class AudioCaptureManager: NSObject, ObservableObject {
                 self?.lastSystemBufferAt = Date()
                 systemWriter?.write(buffer)
             }
+
+            // Re-attach gave up: the existing stop path takes over.
+            system.onStreamFailed = { [weak self] in
+                guard let self else { return }
+                let lostAt = self.systemLostAt ?? self.lastSystemBufferAt ?? Date()
+                self.setSystemRecovering(false)
+                self.reportLoss(.systemAudio, at: lostAt)
+                self.systemLostAt = nil
+            }
+
+            system.onRecoveryChanged = { [weak self] recovering in
+                self?.setSystemRecovering(recovering)
+            }
         }
 
         configureSourceHealthMonitoring(systemAvailable: systemCapture != nil)
@@ -209,6 +228,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
         micCapture?.onEngineFailed = nil
         micCapture?.onRecoveryChanged = nil
         systemCapture?.onAudioBuffer = nil
+        systemCapture?.onRecoveryChanged = nil
+        systemCapture?.onStreamFailed = nil
         micCapture?.stop()
         resetRecoveryState()
         micCapture = nil
@@ -254,6 +275,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
         micCapture = nil
         resetRecoveryState()
         
+        systemCapture?.onRecoveryChanged = nil
+        systemCapture?.onStreamFailed = nil
         systemCapture?.stop()
         systemCapture = nil
         
@@ -372,15 +395,34 @@ class AudioCaptureManager: NSObject, ObservableObject {
         updateReconnecting()
     }
 
+    private func setSystemRecovering(_ recovering: Bool) {
+        guard recovering != systemRecovering else { return }
+        systemRecovering = recovering
+        systemRecoveringSince = recovering ? ProcessInfo.processInfo.systemUptime : nil
+        if recovering {
+            systemLostAt = lastSystemBufferAt ?? Date()
+        } else {
+            systemLostAt = nil
+            lastSystemBufferAt = Date()
+        }
+        updateReconnecting()
+    }
+
     private func resetRecoveryState() {
         micRecovering = false
         micRecoveringSince = nil
         micLostAt = nil
+        systemRecovering = false
+        systemRecoveringSince = nil
+        systemLostAt = nil
         updateReconnecting()
     }
 
     private func updateReconnecting() {
-        let show = ReconnectHint.isVisible(recovering: micRecovering, since: micRecoveringSince,
+        // Either source recovering drives the hint; the earlier start counts. A source that is not captured never does.
+        let recovering = micRecovering || systemRecovering
+        let since = [micRecoveringSince, systemRecoveringSince].compactMap { $0 }.min()
+        let show = ReconnectHint.isVisible(recovering: recovering, since: since,
                                            now: ProcessInfo.processInfo.systemUptime,
                                            phaseIsRecording: isRecording)
         if show != isReconnecting { isReconnecting = show }
@@ -397,7 +439,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             lastSystem: lastSystemBufferAt,
             monitorSystem: monitorSystemSource,
             micRecovering: micRecovering,
-            systemRecovering: false,
+            systemRecovering: systemRecovering,
             timeout: sourceDropoutTimeout
         )
 
@@ -406,9 +448,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
             micCapture?.sourceStale()
         }
 
-        // System audio has no re-attach yet: a stale stream is a loss (fatal), at the time of its last buffer.
+        // A stale system stream also gets a re-attach first; it is a loss only if that gives up.
         if stale.contains(.systemAudio) {
-            reportLoss(.systemAudio, at: lastSystemBufferAt ?? Date())
+            systemCapture?.sourceStale()
         }
     }
 

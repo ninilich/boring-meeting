@@ -15,7 +15,30 @@ class SystemAudioCapture: NSObject, ObservableObject {
     
     private var stream: SCStream?
     private var streamOutput: SystemAudioStreamOutput?
-    
+    /// Receives `didStopWithError`; kept alive here because SCStream does not own its delegate.
+    private let streamDelegate = SystemAudioStreamDelegate()
+
+    private var policy = SystemRestartPolicy()
+    /// Deadline timer or verification timer of the current recovery step (never both at once).
+    private var timerTask: Task<Void, Never>?
+    /// Bumped on every new timer and on stop; a fired timer of an older generation does nothing.
+    private var timerGeneration = 0
+    /// Identifies the running re-attach attempt; bumped on every attempt and on stop so late completions are ignored.
+    private var attemptID = 0
+    private var awaitingFirstBuffer = false
+    /// Attempt whose first buffer already arrived (it can beat the continuation of `startCapture`).
+    private var firstBufferSeenAttempt: Int?
+    private var lastReportedRecovering = false
+    /// Longest time `startCapture` may take before the attempt counts as failed.
+    private static let startTimeout: TimeInterval = 10.0
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Called with true when a re-attach starts (waiting or starting) and false when it ends
+    var onRecoveryChanged: ((Bool) -> Void)?
+
+    /// Called when the stream could not be re-attached (the only failure path after a successful start)
+    var onStreamFailed: (() -> Void)?
+
     /// Callback for captured audio buffers (same interface as MicrophoneCapture)
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
     
@@ -29,6 +52,11 @@ class SystemAudioCapture: NSObject, ObservableObject {
     
     override init() {
         super.init()
+        streamDelegate.onStop = { [weak self] stoppedStream, error in
+            Task { @MainActor in
+                self?.handleStreamStopped(stoppedStream, error: error)
+            }
+        }
     }
     
     deinit {
@@ -65,6 +93,71 @@ class SystemAudioCapture: NSObject, ObservableObject {
             throw AudioCaptureError.noDisplayFound
         }
         
+        let (newStream, output) = try makeStream(display: display, onFirstBuffer: nil)
+
+        // Store references
+        self.stream = newStream
+        self.streamOutput = output
+        policy = SystemRestartPolicy()
+        lastReportedRecovering = false
+        
+        // Start streaming
+        print("🔊 Starting SCStream.startCapture()...")
+        try await newStream.startCapture()
+        
+        isCapturing = true
+        
+        // System audio is typically 48kHz stereo
+        if let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48000,
+            channels: 2,
+            interleaved: false
+        ) {
+            self.audioFormat = format
+            self.recordingFormat = format
+            print("🔊 Format: 48000Hz, 2ch (system audio)")
+        }
+        
+        print("✅ System audio capture started")
+    }
+    
+    /// Stop capturing system audio. Terminal for the re-attach: pending timers are cancelled and a start in flight
+    /// is stopped when it finishes, so no second stream is left running.
+    func stop() {
+        policy.stop()
+        cancelTimer()
+        attemptID += 1
+        awaitingFirstBuffer = false
+        guard isCapturing else {
+            notifyRecoveryIfChanged()
+            return
+        }
+        
+        // Stop stream synchronously (safe to call from deinit)
+        stream?.stopCapture()
+        
+        // Clean up
+        stream = nil
+        streamOutput = nil
+        audioFormat = nil
+        isCapturing = false
+        notifyRecoveryIfChanged()
+        
+        print("✅ System audio stopped")
+    }
+
+    /// The manager saw no buffers for too long: try a re-attach before the source counts as lost.
+    func sourceStale() {
+        guard isCapturing else { return }
+        print("⚠️ System audio delivers no buffers — attempting re-attach")
+        apply(policy.sourceStale(now: now))
+    }
+
+    // MARK: - Stream creation
+
+    /// Builds the stream (delegate set, audio output added) without starting it.
+    private func makeStream(display: SCDisplay, onFirstBuffer: (() -> Void)?) throws -> (SCStream, SystemAudioStreamOutput) {
         // Configure to capture system audio only (no display)
         let config = SCStreamConfiguration()
         
@@ -88,15 +181,16 @@ class SystemAudioCapture: NSObject, ObservableObject {
             excludingWindows: []
         )
         
-        // Create stream
+        // Create stream; the delegate reports a stop we did not ask for
         let newStream = SCStream(
             filter: filter,
             configuration: config,
-            delegate: nil
+            delegate: streamDelegate
         )
         
         // Create output handler
         let output = SystemAudioStreamOutput()
+        output.onFirstBuffer = onFirstBuffer
         output.onAudioBuffer = { [weak self] buffer, time in
             self?.onAudioBuffer?(buffer, time)
         }
@@ -110,47 +204,192 @@ class SystemAudioCapture: NSObject, ObservableObject {
                 qos: .userInitiated
             )
         )
-        
-        // Store references
-        self.stream = newStream
-        self.streamOutput = output
-        
-        // Start streaming
-        print("🔊 Starting SCStream.startCapture()...")
-        try await newStream.startCapture()
-        
-        isCapturing = true
-        
-        // System audio is typically 48kHz stereo
-        if let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 48000,
-            channels: 2,
-            interleaved: false
-        ) {
-            self.audioFormat = format
-            self.recordingFormat = format
-            print("🔊 Format: 48000Hz, 2ch (system audio)")
-        }
-        
-        print("✅ System audio capture started")
+        return (newStream, output)
     }
-    
-    /// Stop capturing system audio
-    /// Stop capturing system audio
-    func stop() {
-        guard isCapturing else { return }
-        
-        // Stop stream synchronously (safe to call from deinit)
+
+    private func firstDisplay() async throws -> SCDisplay {
+        let content: SCShareableContent
+        if #available(macOS 14.0, *) {
+            content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: false
+            )
+        } else {
+            content = try await SCShareableContent.current
+        }
+        guard let display = content.displays.first else {
+            throw AudioCaptureError.noDisplayFound
+        }
+        return display
+    }
+
+    // MARK: - Re-attach
+
+    /// `didStopWithError` of the current stream. A stream we already replaced or stopped is ignored.
+    private func handleStreamStopped(_ stoppedStream: SCStream, error: Error) {
+        guard isCapturing, let current = stream, current === stoppedStream else { return }
+        let nsError = error as NSError
+        let code: Int? = nsError.domain == SCStreamErrorDomain ? nsError.code : nil
+        print("⚠️ System audio stream stopped: \(nsError.domain) \(nsError.code)")
+        // The stream of a running attempt died before it was verified: that attempt failed (backoff or give up).
+        if case .starting = policy.state {
+            if SystemRestartPolicy.isRestartable(code: code) {
+                cancelTimer()
+                finishAttempt(success: false)
+                return
+            }
+        }
+        // The stream is dead: drop it. The output must not feed the writer any more.
+        stream = nil
+        streamOutput?.onAudioBuffer = nil
+        streamOutput = nil
+        awaitingFirstBuffer = false
+        apply(policy.streamStopped(code: code, now: now))
+    }
+
+    private func apply(_ action: SystemRestartPolicy.Action) {
+        switch action {
+        case .none, .stopStartedStream:
+            break
+        case .schedule(let at):
+            scheduleDeadline(at: at)
+        case .startNow:
+            beginAttempt()
+        case .giveUp:
+            print("❌ System audio could not be re-attached — giving up")
+            cancelTimer()
+            attemptID += 1
+            awaitingFirstBuffer = false
+            teardownStream()
+            audioFormat = nil
+            isCapturing = false
+            // The owner reads the moment the source went away while the recovery flag is still set.
+            onStreamFailed?()
+            notifyRecoveryIfChanged()
+            return
+        }
+        notifyRecoveryIfChanged()
+    }
+
+    private func notifyRecoveryIfChanged() {
+        let recovering = policy.isRecovering
+        guard recovering != lastReportedRecovering else { return }
+        lastReportedRecovering = recovering
+        onRecoveryChanged?(recovering)
+    }
+
+    private func cancelTimer() {
+        timerGeneration += 1
+        timerTask?.cancel()
+        timerTask = nil
+    }
+
+    /// One timer slot: a new schedule replaces the old one. A timer of an older generation does nothing.
+    private func startTimer(after delay: TimeInterval, _ fire: @escaping @MainActor (SystemAudioCapture) -> Void) {
+        cancelTimer()
+        let token = timerGeneration
+        timerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, delay)))
+            guard !Task.isCancelled, let self, self.timerGeneration == token, self.isCapturing else { return }
+            fire(self)
+        }
+    }
+
+    private func scheduleDeadline(at deadline: TimeInterval) {
+        startTimer(after: deadline - now) { capture in
+            let action = capture.policy.deadlineReached(now: capture.now)
+            // The sleep clock and `now` (system uptime) can differ across sleep: re-arm if the deadline is not due yet.
+            if action == .none, case .waiting(let until, _) = capture.policy.state {
+                capture.scheduleDeadline(at: max(until, capture.now + 0.05))
+                return
+            }
+            capture.apply(action)
+        }
+    }
+
+    /// Stops and forgets the current stream (if any).
+    private func teardownStream() {
+        streamOutput?.onAudioBuffer = nil
+        streamOutput?.onFirstBuffer = nil
         stream?.stopCapture()
-        
-        // Clean up
         stream = nil
         streamOutput = nil
-        audioFormat = nil
-        isCapturing = false
-        
-        print("✅ System audio stopped")
+    }
+
+    /// One attempt: a fresh stream, never overlapping another start. Success only when its first buffer arrives.
+    private func beginAttempt() {
+        teardownStream()
+        awaitingFirstBuffer = false
+        attemptID += 1
+        let id = attemptID
+        firstBufferSeenAttempt = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var started: SCStream?
+            do {
+                let display = try await self.firstDisplay()
+                guard self.attemptID == id else { return }
+                let (newStream, output) = try self.makeStream(display: display) { [weak self] in
+                    Task { @MainActor in self?.firstBufferArrived(attempt: id) }
+                }
+                self.stream = newStream
+                self.streamOutput = output
+                started = newStream
+                // A start that hangs counts as a failed attempt; the late stream is stopped through attemptID.
+                self.startTimer(after: Self.startTimeout) { capture in
+                    guard capture.attemptID == id else { return }
+                    print("⚠️ System audio restart attempt failed — start timed out")
+                    capture.finishAttempt(success: false)
+                }
+                try await newStream.startCapture()
+                guard self.attemptID == id else {
+                    // Stopped or replaced while starting: do not leave this stream running.
+                    try? await newStream.stopCapture()
+                    _ = self.policy.startFinished(success: true, now: self.now)
+                    return
+                }
+                self.cancelTimer()
+                if self.firstBufferSeenAttempt == id {
+                    print("✅ System audio stream restarted")
+                    self.finishAttempt(success: true)
+                    return
+                }
+                self.awaitingFirstBuffer = true
+                self.startTimer(after: SystemRestartPolicy.verifyTimeout) { capture in
+                    guard capture.awaitingFirstBuffer, capture.attemptID == id else { return }
+                    print("⚠️ System audio restart attempt failed — no audio arrived in time")
+                    capture.finishAttempt(success: false)
+                }
+            } catch {
+                try? await started?.stopCapture()
+                guard self.attemptID == id else {
+                    _ = self.policy.startFinished(success: false, now: self.now)
+                    return
+                }
+                print("⚠️ System audio restart attempt failed: \(error.localizedDescription)")
+                self.finishAttempt(success: false)
+            }
+        }
+    }
+
+    private func firstBufferArrived(attempt: Int) {
+        guard attempt == attemptID, isCapturing else { return }
+        firstBufferSeenAttempt = attempt
+        guard awaitingFirstBuffer else { return }
+        awaitingFirstBuffer = false
+        cancelTimer()
+        print("✅ System audio stream restarted")
+        finishAttempt(success: true)
+    }
+
+    private func finishAttempt(success: Bool) {
+        if !success {
+            // Do not leave a started stream running during the backoff.
+            attemptID += 1
+            awaitingFirstBuffer = false
+            teardownStream()
+        }
+        apply(policy.startFinished(success: success, now: now))
     }
 }
 
@@ -159,6 +398,10 @@ class SystemAudioCapture: NSObject, ObservableObject {
 private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
     
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+    /// One-shot, fired for the first delivered buffer (a single hop to the main actor, nothing per buffer).
+    var onFirstBuffer: (() -> Void)?
+    /// Only touched on the serial sample queue.
+    private var firstBufferDone = false
     private var convertedBufferCount: Int = 0
     private var conversionWarningCount: Int = 0
     
@@ -183,6 +426,11 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
         )
         
         onAudioBuffer?(pcmBuffer, audioTime)
+
+        if !firstBufferDone {
+            firstBufferDone = true
+            onFirstBuffer?()
+        }
     }
     
     /// Convert CMSampleBuffer to AVAudioPCMBuffer
@@ -296,5 +544,16 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
         if conversionWarningCount <= 10 || conversionWarningCount % 100 == 0 {
             print("⚠️ \(message)")
         }
+    }
+}
+
+// MARK: - Stream Delegate
+
+/// Reports a stream that stopped by itself (display change, system stop, revoked permission).
+private class SystemAudioStreamDelegate: NSObject, SCStreamDelegate {
+    var onStop: ((SCStream, Error) -> Void)?
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onStop?(stream, error)
     }
 }
