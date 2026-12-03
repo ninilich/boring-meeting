@@ -10,7 +10,7 @@ final class CompactAppearanceTests: XCTestCase {
     private let all: [CompactRecorderState] = [.idle, .starting, .recording(elapsed: "12:37"), .finishing,
                                                .interrupted(message: "m")]
 
-    // MARK: T6 table
+    // MARK: appearance table
 
     func testIdle() {
         for rm in [false, true] {
@@ -82,7 +82,7 @@ final class CompactAppearanceTests: XCTestCase {
         }
     }
 
-    // MARK: T7 independent accessibility flags
+    // MARK: independent accessibility flags
 
     func testDefaultsMaterialAndOnePixelBorder() {
         for s in all {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// T8, T9, T10 (spec 2.3, 2.5).
+/// Start/stop button layout: surface and warning per state, width math, opacity and flat fill.
 final class StartStopButtonLayoutTests: XCTestCase {
 
     private func resolve(_ s: CompactRecorderState, w: CGFloat = 270, dark: Bool = false,
@@ -14,7 +14,7 @@ final class StartStopButtonLayoutTests: XCTestCase {
     private let all: [CompactRecorderState] = [.idle, .starting, .recording(elapsed: "12:37"), .finishing,
                                                .interrupted(message: "Microphone changed")]
 
-    // MARK: T8 surface and warning per state
+    // MARK: surface and warning per state
 
     func testSurfacePerState() {
         XCTAssertEqual(resolve(.idle).surface, .start)
@@ -51,7 +51,7 @@ final class StartStopButtonLayoutTests: XCTestCase {
         }
     }
 
-    // MARK: T10 width math
+    // MARK: width math
 
     func testNarrowSidebar() {
         let l = resolve(recording, w: 270)
@@ -110,7 +110,7 @@ final class StartStopButtonLayoutTests: XCTestCase {
         XCTAssertEqual(l.buttonWidth, 270)
     }
 
-    // MARK: T9 opacity / flat fill
+    // MARK: opacity and flat fill
 
     func testFillOpacity() {
         for s in all {

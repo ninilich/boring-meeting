@@ -73,7 +73,7 @@ nonisolated enum SourceLossPolicy {
     /// "Recording stopped: the microphone was lost at 12:34. What was recorded is saved. Start a new recording to continue."
     /// system: "...: system audio was lost at ..."; both: "...: the microphone and system audio were lost at ..."
     /// `atElapsed` is the moment the source went away, not the stop moment.
-    static func stopMessage(for loss: SourceLoss, saved: Bool = true) -> String {
+    static func stopMessage(for loss: SourceLoss, saved: Bool) -> String {
         let what: String
         if loss.sources.contains(.microphone), loss.sources.contains(.systemAudio) {
             what = "the microphone and system audio were lost"
@@ -86,13 +86,13 @@ nonisolated enum SourceLossPolicy {
     }
 
     /// Same wording as `stopMessage(for:)`, for a stop caused by system sleep.
-    static func sleepStopMessage(atElapsed: TimeInterval, saved: Bool = true) -> String {
+    static func sleepStopMessage(atElapsed: TimeInterval, saved: Bool) -> String {
         "Recording stopped: the Mac went to sleep at \(formatElapsed(atElapsed)). \(saved ? savedSentence : notSavedSentence)"
     }
 
     /// The text shown for a stop reason (also the body of the local notification).
     /// `saved: false` (the stop pipeline could not save the recording) drops the "saved" claim.
-    static func message(for reason: StopReason, saved: Bool = true) -> String {
+    static func message(for reason: StopReason, saved: Bool) -> String {
         switch reason {
         case .writeError: return writeErrorMessage
         case .sourcesLost(let loss): return stopMessage(for: loss, saved: saved)

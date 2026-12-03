@@ -80,32 +80,32 @@ final class SourceLossPolicyTests: XCTestCase {
     // MARK: messages
 
     func testStopMessageMic() {
-        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754)),
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: true),
                        "Recording stopped: the microphone was lost at 12:34. What was recorded is saved. Start a new recording to continue.")
     }
 
     func testStopMessageSystem() {
-        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss([.systemAudio], 754)),
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss([.systemAudio], 754), saved: true),
                        "Recording stopped: system audio was lost at 12:34. What was recorded is saved. Start a new recording to continue.")
     }
 
     func testStopMessageBoth() {
-        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(both, 754)),
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(both, 754), saved: true),
                        "Recording stopped: the microphone and system audio were lost at 12:34. What was recorded is saved. Start a new recording to continue.")
     }
 
     func testStopMessageUsesLossMomentAndHours() {
-        let m = SourceLossPolicy.stopMessage(for: loss(mic, 3600))
+        let m = SourceLossPolicy.stopMessage(for: loss(mic, 3600), saved: true)
         XCTAssertTrue(m.contains("lost at 1:00:00."), m)
-        XCTAssertTrue(SourceLossPolicy.stopMessage(for: loss(mic, 0)).contains("lost at 0:00."))
+        XCTAssertTrue(SourceLossPolicy.stopMessage(for: loss(mic, 0), saved: true).contains("lost at 0:00."))
     }
 
     func testStopMessageIsDeterministic() {
-        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(both, 5)), SourceLossPolicy.stopMessage(for: loss(both, 5)))
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(both, 5), saved: true), SourceLossPolicy.stopMessage(for: loss(both, 5), saved: true))
     }
 
     func testSleepStopMessage() {
-        XCTAssertEqual(SourceLossPolicy.sleepStopMessage(atElapsed: 754),
+        XCTAssertEqual(SourceLossPolicy.sleepStopMessage(atElapsed: 754, saved: true),
                        "Recording stopped: the Mac went to sleep at 12:34. What was recorded is saved. Start a new recording to continue.")
     }
 
@@ -129,11 +129,11 @@ final class SourceLossPolicyTests: XCTestCase {
     }
 
     func testSavedTrueKeepsOldTexts() {
-        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: true), SourceLossPolicy.stopMessage(for: loss(mic, 754)))
-        XCTAssertEqual(SourceLossPolicy.sleepStopMessage(atElapsed: 5, saved: true), SourceLossPolicy.sleepStopMessage(atElapsed: 5))
+        XCTAssertEqual(SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: true), SourceLossPolicy.stopMessage(for: loss(mic, 754), saved: true))
+        XCTAssertEqual(SourceLossPolicy.sleepStopMessage(atElapsed: 5, saved: true), SourceLossPolicy.sleepStopMessage(atElapsed: 5, saved: true))
         XCTAssertEqual(SourceLossPolicy.message(for: .systemSleep(atElapsed: 5), saved: true),
-                       SourceLossPolicy.sleepStopMessage(atElapsed: 5))
-        XCTAssertTrue(SourceLossPolicy.message(for: .sourcesLost(loss(mic, 5))).contains(SourceLossPolicy.savedSentence))
+                       SourceLossPolicy.sleepStopMessage(atElapsed: 5, saved: true))
+        XCTAssertTrue(SourceLossPolicy.message(for: .sourcesLost(loss(mic, 5)), saved: true).contains(SourceLossPolicy.savedSentence))
     }
 
     func testWriteErrorMessageIdenticalEitherWay() {

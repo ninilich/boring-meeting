@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// T1, T2, T3, T6, T12 (spec: main-window-restyle.md, sections 2.4, 2.7, 3.1, 3.2).
+/// Theme palette: color tokens, Increase Contrast overrides, system roles, range and ready-green.
 final class ThemePaletteTests: XCTestCase {
 
     private let eps = 0.5 / 255.0
@@ -26,7 +26,7 @@ final class ThemePaletteTests: XCTestCase {
         assertHex(c, 0x000000, alpha: a, msg, line: line)
     }
 
-    // MARK: T1 cm tokens (normal contrast)
+    // MARK: cm tokens (normal contrast)
 
     func testCompactTokensLight() {
         assertWhite(v(.buttonFill, .light), 0.92, "buttonFill")
@@ -68,7 +68,7 @@ final class ThemePaletteTests: XCTestCase {
         assertWhite(v(.buttonHighlight, .dark), 0.10)
     }
 
-    // MARK: T2 Increase Contrast overrides
+    // MARK: Increase Contrast overrides
 
     func testIncreaseContrastAlphaOverrides() {
         XCTAssertEqual(v(.cardFill, .light, ic: true).a, 0.08, accuracy: 0.005)
@@ -126,7 +126,7 @@ final class ThemePaletteTests: XCTestCase {
         assertHex(v(.readyRing, .dark, ic: true), 0x30D158, alpha: 1.0, "readyRing dark IC")
     }
 
-    // MARK: T3 system roles
+    // MARK: system roles
 
     func testSystemRolesNormalContrast() {
         let expected: [(BMRole, BMSystemColor)] = [
@@ -156,7 +156,7 @@ final class ThemePaletteTests: XCTestCase {
         }
     }
 
-    // MARK: T6 range
+    // MARK: range
 
     func testAllComponentsWithinUnitRange() {
         for t in BMToken.allCases {
@@ -178,7 +178,7 @@ final class ThemePaletteTests: XCTestCase {
         }
     }
 
-    // MARK: T12 ready-green
+    // MARK: ready-green
 
     func testReadySoftTintValues() {
         assertHex(v(.readySoftTint, .light), 0xE1F5E7, alpha: 0.55)
@@ -195,7 +195,7 @@ final class ThemePaletteTests: XCTestCase {
         }
     }
 
-    // ASSUMED signature (not in the spec): RGBA(hex: UInt32, alpha: Double).
+    // ASSUMED signature (assumed): RGBA(hex: UInt32, alpha: Double).
     func testRGBAHexBoundaryBytes() {
         let c = RGBA(hex: 0x7F80FF, alpha: 1)
         XCTAssertEqual(c.r, 127.0 / 255, accuracy: 1e-9)

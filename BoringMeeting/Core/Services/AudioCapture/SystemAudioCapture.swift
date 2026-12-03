@@ -110,7 +110,6 @@ class SystemAudioCapture: NSObject, ObservableObject {
         lastReportedRecovering = false
         
         // Start streaming
-        print("🔊 Starting SCStream.startCapture()...")
         try await newStream.startCapture()
         
         isCapturing = true
@@ -124,7 +123,6 @@ class SystemAudioCapture: NSObject, ObservableObject {
         ) {
             self.audioFormat = format
             self.recordingFormat = format
-            print("🔊 Format: 48000Hz, 2ch (system audio)")
         }
         
         print("✅ System audio capture started")
@@ -438,7 +436,7 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
             let host = AVAudioTime.seconds(forHostTime: mach_absolute_time())
             let pts = presentationSeconds ?? .nan
             clockUsable = GapFiller.isUsable(presentation: pts, host: host)
-            print("SCK PTS vs host clock: pts=\(pts)s host=\(host)s usable=\(clockUsable)")
+            if !clockUsable { print("System audio timestamps are not on the host clock, appending without gap filling") }
         }
         if !clockUsable { presentationSeconds = nil }
         let audioTime = SystemAudioCapture.audioTime(presentationSeconds: presentationSeconds)

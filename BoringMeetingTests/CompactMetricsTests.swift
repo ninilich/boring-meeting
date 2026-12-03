@@ -7,7 +7,7 @@ final class CompactMetricsTests: XCTestCase {
     private let steps: [Double] = stride(from: 1.0, through: 3.0, by: 0.25).map { $0 }
     private let margin = CompactPanelPlacement.margin
 
-    // MARK: T8 CompactScale.sanitized
+    // MARK: CompactScale.sanitized
 
     func testScaleConstants() {
         XCTAssertEqual(CompactScale.range, 1.0...3.0)
@@ -53,7 +53,7 @@ final class CompactMetricsTests: XCTestCase {
         }
     }
 
-    // MARK: T9 metrics table
+    // MARK: metrics table
 
     func testMetricsTable() {
         for s in [1.0, 1.25, 1.5, 2.0, 3.0] {
@@ -103,7 +103,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(CompactMetrics(scale: 1.3), CompactMetrics(scale: 1.25))
     }
 
-    // MARK: T10 hit target invariants
+    // MARK: hit target invariants
 
     func testHitTargetInvariantsAtEveryStep() {
         for s in steps {
@@ -140,7 +140,7 @@ final class CompactMetricsTests: XCTestCase {
         }
     }
 
-    // MARK: T11 snapped
+    // MARK: snapped
 
     func testSnappedBacking1() {
         XCTAssertEqual(CompactMetrics.snapped(7.5, backingScale: 1), 8)
@@ -164,7 +164,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(CompactMetrics.snapped(0, backingScale: 2), 0)
     }
 
-    // MARK: T12 effective
+    // MARK: effective
 
     func testEffectiveFitsLargeScreen() {
         XCTAssertEqual(CompactScale.effective(requested: 3.0, fitting: CGSize(width: 1440, height: 900)), 3.0)
@@ -203,7 +203,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(CompactScale.effective(requested: 3.0, fitting: CGSize(width: 527, height: 192)), 2.75)
     }
 
-    // MARK: T13 defaultFrame
+    // MARK: defaultFrame
 
     func testMarginConstant() { XCTAssertEqual(CompactPanelPlacement.margin, 12) }
 
@@ -243,7 +243,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(r.origin.y, visible.minY)
     }
 
-    // MARK: T14 clamped
+    // MARK: clamped
 
     private let main = CGRect(x: 0, y: 0, width: 1440, height: 875)
     private let left = CGRect(x: -1920, y: -100, width: 1920, height: 1080)
@@ -322,7 +322,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(CompactPanelPlacement.clamped(once, visibleFrames: [main]), once)
     }
 
-    // MARK: T15 anchorCorner (AppKit coordinates: y grows upward)
+    // MARK: anchorCorner (AppKit coordinates: y grows upward)
 
     func testAnchorCornerQuadrants() {
         let v = CGRect(x: 0, y: 0, width: 1000, height: 800)
@@ -349,7 +349,7 @@ final class CompactMetricsTests: XCTestCase {
         XCTAssertEqual(CompactPanelPlacement.anchorCorner(of: f, in: v), .topLeft)
     }
 
-    // MARK: T16 resized
+    // MARK: resized
 
     private func point(_ r: CGRect, _ c: CompactPanelPlacement.Corner) -> CGPoint {
         switch c {

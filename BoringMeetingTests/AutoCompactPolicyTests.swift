@@ -18,25 +18,25 @@ final class AutoCompactPolicyTests: XCTestCase {
         AutoCompactPolicy.onRecordingStarted(c)
     }
 
-    // MARK: A1
+    // MARK: enters when all conditions hold
 
     func testA1EnabledFullRecordingVisibleNoSheetEnters() {
         XCTAssertEqual(decide(ctx()), .enter)
     }
 
-    // MARK: A2
+    // MARK: setting disabled
 
     func testA2DisabledNone() {
         XCTAssertEqual(decide(ctx(enabled: false)), .none)
     }
 
-    // MARK: A3
+    // MARK: already compact
 
     func testA3AlreadyCompactNone() {
         XCTAssertEqual(decide(ctx(mode: .compact)), .none)
     }
 
-    // MARK: A4
+    // MARK: non-recording phases
 
     func testA4NonRecordingPhasesNone() {
         for phase in [RecordingPhase.idle, .starting, .stopping] {
@@ -44,13 +44,13 @@ final class AutoCompactPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: A5
+    // MARK: termination pending
 
     func testA5TerminationPendingNone() {
         XCTAssertEqual(decide(ctx(terminationPending: true)), .none)
     }
 
-    // MARK: A6
+    // MARK: full screen
 
     func testA6FullScreenNone() {
         XCTAssertEqual(decide(ctx(window: .fullScreen)), .none)
@@ -64,7 +64,7 @@ final class AutoCompactPolicyTests: XCTestCase {
         XCTAssertEqual(decide(ctx(window: .fullScreen, sheet: true)), .none)
     }
 
-    // MARK: A7
+    // MARK: hidden or miniaturized window
 
     func testA7NoneHiddenMiniaturizedEnter() {
         for w in [MainWindowState.none, .hidden, .miniaturized, .visible] {
@@ -111,7 +111,7 @@ final class AutoCompactPolicyTests: XCTestCase {
         XCTAssertNotEqual(ctx(window: .hidden), ctx(window: .visible))
     }
 
-    // MARK: A8 setting
+    // MARK: setting default
     // AppSettings has a private init (singleton only), so a fresh instance cannot be built:
     // default-on-first-launch is checked only when the key is absent in the test host's defaults.
 

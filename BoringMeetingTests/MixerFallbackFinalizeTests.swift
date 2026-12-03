@@ -207,18 +207,18 @@ final class MixerFallbackFinalizeTests: XCTestCase {
 
     func testNotificationContentIsOnlyTheStopMessage() {
         let loss = SourceLoss(sources: [.microphone], atElapsed: 754)
-        let c = ForcedStopNotificationPolicy.content(for: .sourcesLost(loss))
+        let c = ForcedStopNotificationPolicy.content(for: .sourcesLost(loss), saved: true)
         XCTAssertEqual(c.title, "Recording stopped")
-        XCTAssertEqual(c.body, SourceLossPolicy.stopMessage(for: loss))
-        let s = ForcedStopNotificationPolicy.content(for: .systemSleep(atElapsed: 754))
+        XCTAssertEqual(c.body, SourceLossPolicy.stopMessage(for: loss, saved: true))
+        let s = ForcedStopNotificationPolicy.content(for: .systemSleep(atElapsed: 754), saved: true)
         XCTAssertEqual(s.title, "Recording stopped")
-        XCTAssertEqual(s.body, SourceLossPolicy.sleepStopMessage(atElapsed: 754))
+        XCTAssertEqual(s.body, SourceLossPolicy.sleepStopMessage(atElapsed: 754, saved: true))
         for body in [c.body, s.body] {
             XCTAssertTrue(body.hasPrefix("Recording stopped: "), body)
             XCTAssertFalse(body.contains("/"), body)
             XCTAssertFalse(body.contains(".caf"), body)
         }
-        let w = ForcedStopNotificationPolicy.content(for: .writeError)
+        let w = ForcedStopNotificationPolicy.content(for: .writeError, saved: true)
         XCTAssertEqual(w.title, "Recording stopped")
         XCTAssertFalse(w.body.isEmpty)
         XCTAssertFalse(w.body.contains("/"))

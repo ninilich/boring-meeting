@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-// Assumed API (spec does not name it; see report):
+// Assumed API:
 // API per developer report: init(defaults:session:now:currentVersion:bundleIdentifier:), async check methods.
 // "Newer" is 99.0.0 and "older" is 0.0.1 so the host bundle version does not matter.
 
@@ -121,7 +121,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    // MARK: L1-L6 combine
+    // MARK: combine
 
     func testL1AppStoreNewerUsesAppStore() async throws {
         state.configure(itunes: Self.itunes("99.0.0"), github: Self.github("v1.0.0"))
@@ -183,7 +183,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         XCTAssertEqual(s.knownUpdateURL?.host, "apps.apple.com")
     }
 
-    // MARK: L7 partial, L8 offline regression
+    // MARK: partial results and offline regression
 
     func testL7PartialUpToDateDoesNotStamp() async {
         state.configure(itunes: Self.itunes("0.0.1"), github: Self.status(500))
@@ -321,7 +321,7 @@ final class UpdateCheckerServiceTests: XCTestCase {
         XCTAssertEqual(stamped(), t0)
     }
 
-    // MARK: L10-L12
+    // MARK: later checks
 
     func testL10KnownUpdateClearedWhenCurrentCatchesUp() async throws {
         state.configure(itunes: Self.itunes("99.0.0"), github: Self.status(404))

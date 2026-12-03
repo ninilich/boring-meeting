@@ -39,7 +39,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         try file.write(from: buffer)
     }
 
-    // MARK: C1
+    // MARK: empty root
 
     func testScanEmptyRootReturnsEmpty() {
         XCTAssertEqual(RecordingsFolderScanner.scan(root: root), [])
@@ -109,7 +109,7 @@ final class RecordingsFolderScannerTests: XCTestCase {
         XCTAssertEqual(RecordingsFolderScanner.totalBytes(root: root), 150)
     }
 
-    // MARK: C2
+    // MARK: audio duration
 
     func testScanComputesAudioSecondsForValidFile() throws {
         let dir = try makeFolder("recording_audio")

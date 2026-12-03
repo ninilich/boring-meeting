@@ -193,7 +193,7 @@ final class TranscriptionManagerTests: XCTestCase {
 
     func testRunSpannedSleepToleranceBoundary() {
         XCTAssertFalse(TranscriptionManager.runSpannedSleep(wallElapsed: 109.9, awakeElapsed: 100))
-        // Exactly at tolerance: spec says strictly greater than tolerance.
+        // Exactly at tolerance: contract is strictly greater than tolerance.
         XCTAssertFalse(TranscriptionManager.runSpannedSleep(wallElapsed: 110, awakeElapsed: 100))
         XCTAssertTrue(TranscriptionManager.runSpannedSleep(wallElapsed: 110.1, awakeElapsed: 100))
     }

@@ -171,8 +171,9 @@ class MicrophoneCapture: ObservableObject {
             object: engine,
             queue: .main
         ) { [weak self] _ in
+            guard let self else { return }
             Task { @MainActor in
-                self?.handleEngineConfigurationChange()
+                self.handleEngineConfigurationChange()
             }
         }
     }

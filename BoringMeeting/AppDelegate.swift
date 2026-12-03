@@ -957,6 +957,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             return true
         case .failed:
             print("❌ Failed to get recording URL")
+            // A forced stop shows one alert (the forced-stop message with saved: false) instead of a second one
+            guard pendingStopReason == nil else { return false }
             presentInfoAlert(
                 title: "Recording could not be saved",
                 message: "The recording could not be finalized. Any audio that was captured is kept in the recordings folder and listed under unfinished recordings in Settings. Check that the disk has free space and try again."

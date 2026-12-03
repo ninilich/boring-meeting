@@ -2,9 +2,9 @@ import XCTest
 import AVFoundation
 @testable import BoringMeeting
 
-// Stage A unit scenarios A1-A8 (spec: .claude/specs/selected-items.md).
+// Unit tests for the recording lifecycle helpers: phase, permissions, start failures, retries, preflight, stop fallback, termination, folder naming.
 
-// MARK: - A1 RecordingPhase
+// MARK: - RecordingPhase
 
 final class RecordingPhaseTests: XCTestCase {
     private typealias P = RecordingPhase
@@ -79,7 +79,7 @@ final class RecordingPhaseTests: XCTestCase {
     }
 }
 
-// MARK: - A2 PermissionGate
+// MARK: - PermissionGate
 
 final class PermissionGateTests: XCTestCase {
     func testAVStatusMapping() {
@@ -117,7 +117,7 @@ final class PermissionGateTests: XCTestCase {
     }
 }
 
-// MARK: - A3 RecordingStartFailure
+// MARK: - RecordingStartFailure
 
 final class RecordingStartFailureTests: XCTestCase {
     private struct Plain: Error {}
@@ -248,7 +248,7 @@ final class RecordingStartFailureTests: XCTestCase {
     }
 }
 
-// MARK: - A4 StartRetryPolicy
+// MARK: - StartRetryPolicy
 
 final class StartRetryPolicyTests: XCTestCase {
     private struct Plain: Error {}
@@ -289,7 +289,7 @@ final class StartRetryPolicyTests: XCTestCase {
     }
 }
 
-// MARK: - A5 DiskSpace / RecordingPreflight
+// MARK: - DiskSpace / RecordingPreflight
 
 final class RecordingPreflightTests: XCTestCase {
     func testThresholdConstant() {
@@ -383,7 +383,7 @@ final class RecordingPreflightTests: XCTestCase {
     }
 }
 
-// MARK: - A6 StopFallback
+// MARK: - StopFallback
 
 final class StopFallbackTests: XCTestCase {
     func testThreshold() {
@@ -417,7 +417,7 @@ final class StopFallbackTests: XCTestCase {
     }
 }
 
-// MARK: - A7 TerminationPlan / OneShotFlag
+// MARK: - TerminationPlan / OneShotFlag
 
 final class TerminationPlanTests: XCTestCase {
     func testTimeout() {
@@ -477,7 +477,7 @@ final class TerminationPlanTests: XCTestCase {
     }
 }
 
-// MARK: - A8 RecordingFolderPolicy
+// MARK: - RecordingFolderPolicy
 
 final class RecordingFolderPolicyTests: XCTestCase {
     private let small: Int64 = 100

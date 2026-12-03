@@ -11,7 +11,7 @@ nonisolated enum ForcedStopNotificationPolicy {
     }
 
     /// Title and body of the notification. The body is only the stop message: no recording content.
-    static func content(for reason: StopReason, saved: Bool = true) -> (title: String, body: String) {
+    static func content(for reason: StopReason, saved: Bool) -> (title: String, body: String) {
         (title, SourceLossPolicy.message(for: reason, saved: saved))
     }
 }

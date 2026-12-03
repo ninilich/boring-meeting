@@ -127,7 +127,7 @@ final class AudioWriterMixerTests: XCTestCase {
         XCTAssertEqual(Double(r.frames), 240_000, accuracy: 2_048) // one converter block (~2k frames); per-buffer loss must not accumulate over 50 buffers
     }
 
-    // Multichannel start: channels capped at 2 (F8 / L11).
+    // Multichannel start: channels capped at 2.
     func testInitWithFourChannelsCreatesStereoFile() throws {
         let (w, url) = try newWriter(channels: 4)
         w.write(try makeBuffer(rate: 48_000, channels: 4, frames: 4_800))

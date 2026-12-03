@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// T4, T5 (spec 3.3, 3.4 invariants 2-4).
+/// Surface style table and its invariants.
 final class SurfaceStyleTests: XCTestCase {
 
     private let kinds: [SurfaceKind] = [.chromeBlock, .contentBlock, .banner, .readingPane, .codeChip]
@@ -11,7 +11,7 @@ final class SurfaceStyleTests: XCTestCase {
         SurfaceStyle.resolve(k, reduceTransparency: rt, increaseContrast: ic)
     }
 
-    // MARK: T4 table
+    // MARK: table
 
     func testChromeBlock() {
         let n = r(.chromeBlock)
@@ -67,7 +67,7 @@ final class SurfaceStyleTests: XCTestCase {
         }
     }
 
-    // MARK: T5 invariants
+    // MARK: invariants
 
     func testReadingPaneNeverTranslucent() {
         for (rt, ic) in flags { XCTAssertFalse(r(.readingPane, rt: rt, ic: ic).translucent) }

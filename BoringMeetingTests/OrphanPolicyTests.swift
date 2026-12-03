@@ -25,7 +25,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(OrphanPolicy.maxActionsPerLaunch, 20)
     }
 
-    // MARK: C3
+    // MARK: empty input
 
     func testPlanEmptyInput() {
         XCTAssertTrue(OrphanPolicy.plan(folders: [], knownFolderNames: [], now: now).isEmpty)
@@ -72,7 +72,7 @@ final class OrphanPolicyTests: XCTestCase {
         }
     }
 
-    // MARK: C4
+    // MARK: header-only files
 
     func testActionHeaderOnlyDeletesOutright() {
         let f = folder("recording_h", files: [("mic.caf", 4096), ("system.caf", 4096)], seconds: nil)
@@ -101,19 +101,19 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(OrphanPolicy.action(for: f), .deleteOutright)
     }
 
-    // L2: bogus length from an unfinalized CAF
+    // bogus length from an unfinalized CAF
     func testL2BogusShortLengthWithOneMegabyteKeeps() {
         let f = folder("recording_bogus", files: [("mic.caf", 1_000_000)], seconds: 0.5)
         XCTAssertEqual(OrphanPolicy.action(for: f), .keepUnfinished)
     }
 
-    // L3: genuine junk
+    // genuine junk
     func testL3JunkBothHeaderOnlyDeletes() {
         let f = folder("recording_junk", files: [("mic.caf", 4096), ("system.caf", 4096)], seconds: 0.2)
         XCTAssertEqual(OrphanPolicy.action(for: f), .deleteOutright)
     }
 
-    // L4: saveMeeting failed after a good mix
+    // saveMeeting failed after a good mix
     func testL4MixedCafWithDataKeeps() {
         let f = folder("recording_mixed", files: [("mic.caf", 2_000_000), ("system.caf", 2_000_000), ("mixed.caf", 3_000_000)], seconds: 120)
         XCTAssertEqual(OrphanPolicy.action(for: f), .keepUnfinished)
@@ -124,7 +124,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(OrphanPolicy.action(for: f), .keepUnfinished)
     }
 
-    // L1/L5: quit during mix, or stop failed with large system.caf and small mic.caf
+    // quit during mix, or stop failed with large system.caf and small mic.caf
     func testL1QuitDuringMixKeeps() {
         let f = folder("recording_quit", files: [("mic.caf", 3_000_000), ("system.caf", 4_000_000)], seconds: 60)
         XCTAssertEqual(OrphanPolicy.action(for: f), .keepUnfinished)
@@ -185,7 +185,7 @@ final class OrphanPolicyTests: XCTestCase {
     }
 
     // Total-level: each file is under the threshold but the total is not.
-    // NOTE: spec rule 3 (per-file) conflicts with I1 (total); this test follows I1 and the test plan.
+    // NOTE: the per-file rule conflicts with the total rule; this test follows the total rule.
     func testTwoSmallFilesWithLargeTotalShortDurationKeeps() {
         let f = folder("recording_sum", files: [("mic.caf", 40_000), ("system.caf", 40_000)], seconds: 1)
         XCTAssertEqual(OrphanPolicy.action(for: f), .keepUnfinished)
@@ -220,7 +220,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(OrphanPolicy.action(for: f), .deleteOutright)
     }
 
-    // MARK: C5
+    // MARK: large batches
 
     private func many(_ n: Int) -> [RecordingFolderInfo] {
         (0..<n).map { folder(String(format: "recording_%03d", $0)) }
@@ -251,7 +251,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertTrue(OrphanPolicy.plan(folders: folders, knownFolderNames: [], now: now).isEmpty)
     }
 
-    // MARK: C6
+    // MARK: idempotence
 
     func testIdempotenceOnceFoldersAreKnown() {
         let folders = [folder("recording_a"), folder("recording_b", files: [], seconds: nil)]
@@ -341,7 +341,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertTrue(plan.allSatisfy { $0.action == .keepUnfinished })
     }
 
-    // MARK: unfinishedFolders (L8, L7)
+    // MARK: unfinishedFolders 
 
     func testUnfinishedEmptyInput() {
         XCTAssertTrue(OrphanPolicy.unfinishedFolders(folders: [], knownFolderNames: [], now: now).isEmpty)
@@ -408,7 +408,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(a.map(\.name), b.map(\.name))
     }
 
-    // L6: after the junk is removed, the kept folder remains kept on the next launch
+    // after the junk is removed, the kept folder remains kept on the next launch
     func testL6SecondLaunchKeepsKeptFoldersAndJunkIsGone() {
         let keep = folder("recording_keep")
         let junk = folder("recording_junk", files: [], seconds: nil)
@@ -420,7 +420,7 @@ final class OrphanPolicyTests: XCTestCase {
         XCTAssertEqual(second.map(\.folder.name), ["recording_keep"])
     }
 
-    // L7: a folder that became referenced is no longer unfinished
+    // a folder that became referenced is no longer unfinished
     func testL7NowReferencedFolderNotCounted() {
         let f = folder("recording_late")
         XCTAssertEqual(OrphanPolicy.unfinishedFolders(folders: [f], knownFolderNames: [], now: now).count, 1)

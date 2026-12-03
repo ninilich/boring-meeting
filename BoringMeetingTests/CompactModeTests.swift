@@ -4,7 +4,7 @@ import CoreGraphics
 
 final class CompactModeTests: XCTestCase {
 
-    // MARK: T1 reducer table
+    // MARK: reducer table
 
     private func check(_ mode: CompactMode, _ event: CompactEvent,
                        to expectedMode: CompactMode, panel: Bool?, window: MainWindowAction,
@@ -25,7 +25,7 @@ final class CompactModeTests: XCTestCase {
         XCTAssertEqual(CompactEffects.none, CompactEffects(panelVisible: nil, mainWindow: .none))
     }
 
-    // MARK: T2 idempotence / repeated calls
+    // MARK: idempotence / repeated calls
 
     func testEnterTwiceIsStable() {
         let first = CompactMode.next(.full, .enterRequested)
@@ -86,7 +86,7 @@ final class CompactModeTests: XCTestCase {
         }
     }
 
-    // MARK: T3 recorder state mapping
+    // MARK: recorder state mapping
 
     private func state(_ p: RecordingPhase, _ t: TimeInterval = 0, _ msg: String? = nil) -> CompactRecorderState {
         CompactRecorderState(phase: p, elapsed: t, interruptedMessage: msg)
@@ -224,7 +224,7 @@ final class CompactModeTests: XCTestCase {
         XCTAssertEqual(state(.recording, 42), state(.recording, 42))
     }
 
-    // MARK: T4 PanelDrag
+    // MARK: PanelDrag
 
     func testThresholdConstant() { XCTAssertEqual(PanelDrag.threshold, 3) }
 
@@ -267,7 +267,7 @@ final class CompactModeTests: XCTestCase {
         XCTAssertFalse(PanelDrag.moved(CGPoint(x: 0, y: 0), CGPoint(x: CGFloat.nan, y: CGFloat.nan)))
     }
 
-    // MARK: T5 LevelMeter
+    // MARK: LevelMeter
 
     func testNormalizedBasics() {
         XCTAssertEqual(LevelMeter.normalized(0), 0)

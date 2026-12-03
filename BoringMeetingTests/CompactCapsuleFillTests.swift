@@ -1,7 +1,7 @@
 import XCTest
 @testable import BoringMeeting
 
-/// T13 (spec 2.7, 3.2).
+/// Compact capsule fill color rules.
 final class CompactCapsuleFillTests: XCTestCase {
 
     private let others: [CompactRecorderState] = [.starting, .recording(elapsed: "12:37"), .finishing,
