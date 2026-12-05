@@ -6,18 +6,12 @@
       "title": "Search and safer recording",
       "highlights": [
         "Search your recordings by title or transcript, and browse them grouped by day",
-        "Safer recording: a warning when disk space is low, a clear message if a recording cannot start, and your recording is saved when you quit",
-        "Transcription now waits while you record and continues afterwards",
-        "Retry works again right after your Mac wakes from sleep",
-        "Better VoiceOver support",
-        "Compact mode: collapse BoringMeeting into a small floating recorder with a big Start/Stop button, and adjust its size in Settings",
-        "Optionally switch to compact mode automatically when a recording starts (Settings → Interface)",
-        "A bigger, clearer Start/Stop button in the main window",
-        "A refreshed app icon",
-        "Recording keeps going when you switch headphones, Bluetooth headsets or USB microphones",
-        "The computer's sound keeps recording when you switch speakers or change displays",
-        "If the microphone or the computer's sound can't be recovered, or the Mac goes to sleep, the recording stops, tells you what happened and when, and keeps everything recorded so far",
-        "This is the last release in the App Store. New versions will be published as open source releases, and Check for updates in About will tell you when one is available. Your data is not transferred between the two, so switching means reinstalling the app"
+        "Compact mode: a small floating recorder with a big Start/Stop button, which can also open automatically when a recording starts (Settings → Interface)",
+        "A fresh look: a bigger, clearer Start/Stop button, a refreshed app icon and better VoiceOver support",
+        "Recording keeps going when you switch headphones, microphones, speakers or displays",
+        "Safer recording: a warning when disk space is low, a clear message if a recording cannot start, and if it has to stop you are told why and everything recorded so far is kept",
+        "More reliable transcription: it waits while you record, and Retry works right after your Mac wakes",
+        "This is the last App Store release. Future versions are published as open source releases (Check for updates in About tells you). Your data is not transferred, so switching means reinstalling the app"
       ]
     },
     {
