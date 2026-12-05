@@ -5,8 +5,8 @@ A macOS menu bar app that records your meetings (microphone + system audio) and 
 Website: https://ninilich.github.io/boring-meeting · [Download on the App Store](https://apps.apple.com/us/app/boringmeeting/id6760206449?mt=12) · Latest releases: [GitHub](https://github.com/ninilich/boring-meeting/releases)
 
 <p>
-  <img src="docs/screenshot-transcript.png" width="49%" alt="Transcript view">
-  <img src="docs/screenshot-settings.png" width="49%" alt="Settings">
+  <img src="docs/screenshot-record.png" width="49%" alt="Recording a meeting">
+  <img src="docs/screenshot-transcript.png" width="49%" alt="Transcript with speaker labels">
 </p>
 
 ## Features

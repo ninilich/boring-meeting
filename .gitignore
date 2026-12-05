@@ -156,3 +156,9 @@ graphify-out/
 CLAUDE.md
 .mcp.json
 .xcodebuildmcp/
+
+# Temporary screenshot work files (originals, blurred copies, mockup exports)
+docs/tmp/
+
+# App Store screenshot originals (unblurred captures, blurred inputs, mockup exports): local only
+marketing/app-store/originals/

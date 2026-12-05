@@ -11,53 +11,53 @@
   <meta property="og:title" content="BoringMeeting — Offline AI Transcription for Mac">
   <meta property="og:description" content="Free, open source (GPL-3.0) macOS app that records meetings and transcribes them locally with Whisper. No cloud, no account.">
   <meta property="og:url" content="https://ninilich.github.io/boring-meeting/">
-  <meta property="og:image" content="https://ninilich.github.io/boring-meeting/screenshot-transcript.png">
-  <meta property="og:image:alt" content="BoringMeeting — transcript view">
+  <meta property="og:image" content="https://ninilich.github.io/boring-meeting/screenshot-record.png">
+  <meta property="og:image:alt" content="BoringMeeting — recording a meeting on a Mac">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="BoringMeeting — Offline AI Transcription for Mac">
   <meta name="twitter:description" content="Free, open source (GPL-3.0) macOS app that records meetings and transcribes them locally with Whisper. No cloud, no account.">
-  <meta name="twitter:image" content="https://ninilich.github.io/boring-meeting/screenshot-transcript.png">
+  <meta name="twitter:image" content="https://ninilich.github.io/boring-meeting/screenshot-record.png">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --bg: #f5f5f7; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
-      --accent: #0071e3; --border: #d2d2d7;
+      --bg: #f3f8fe; --card: #ffffff; --text: #0b2a4a; --muted: #4a6a88;
+      --accent: #1a6ac2; --border: #d3e2f2;
     }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
 
     /* HERO */
-    .hero { background: #0c0c10; color: #fff; text-align: center; padding: 80px 24px 72px; position: relative; overflow: hidden; }
-    .hero::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 100% 60%, rgba(220,45,140,0.28) 0%, transparent 60%), radial-gradient(ellipse at 0% 40%, rgba(80,40,180,0.18) 0%, transparent 55%), radial-gradient(ellipse at 50% 0%, rgba(0,100,220,0.15) 0%, transparent 60%); pointer-events: none; }
+    .hero { background: #eaf4fe; color: #0b2a4a; text-align: center; padding: 80px 24px 72px; position: relative; overflow: hidden; }
+    .hero::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 90% 20%, rgba(63,193,250,0.30) 0%, transparent 55%), radial-gradient(ellipse at 5% 80%, rgba(29,118,212,0.12) 0%, transparent 55%); pointer-events: none; }
     .hero-inner { position: relative; z-index: 1; }
     .hero-icon { width: 96px; height: 96px; margin: 0 auto 24px; display: block; }
-    .badge-free { display: inline-block; background: rgba(52,199,89,0.2); border: 1px solid rgba(52,199,89,0.5); color: #34c759; font-size: 13px; font-weight: 600; padding: 3px 12px; border-radius: 20px; margin-bottom: 20px; letter-spacing: 0.5px; text-transform: uppercase; }
+    .badge-free { display: inline-block; background: rgba(31,138,61,0.12); border: 1px solid rgba(31,138,61,0.4); color: #17622f; font-size: 13px; font-weight: 600; padding: 3px 12px; border-radius: 20px; margin-bottom: 20px; letter-spacing: 0.5px; text-transform: uppercase; }
     .hero h1 { font-size: clamp(2.2rem, 6vw, 3.8rem); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 20px; }
-    .hero h1 span { color: #0a84ff; }
-    .hero p { font-size: clamp(1rem, 2.5vw, 1.2rem); color: rgba(255,255,255,0.65); max-width: 540px; margin: 0 auto 36px; }
-    .appstore-btn { display: inline-flex; align-items: center; gap: 10px; background: #fff; color: #000; text-decoration: none; border-radius: 12px; padding: 12px 24px; font-size: 15px; font-weight: 600; transition: transform 0.15s, box-shadow 0.15s; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
+    .hero h1 span { color: #1d76d4; }
+    .hero p { font-size: clamp(1rem, 2.5vw, 1.2rem); color: #4a6a88; max-width: 540px; margin: 0 auto 36px; }
+    .appstore-btn { display: inline-flex; align-items: center; gap: 10px; background: #0b2a4a; color: #fff; text-decoration: none; border-radius: 12px; padding: 12px 24px; font-size: 15px; font-weight: 600; transition: transform 0.15s, box-shadow 0.15s; box-shadow: 0 4px 16px rgba(11,42,74,0.25); }
     .appstore-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
     .appstore-btn svg { width: 22px; height: 22px; }
     .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-    .github-btn { display: inline-flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.08); color: #fff; text-decoration: none; border: 1px solid rgba(255,255,255,0.3); border-radius: 12px; padding: 12px 24px; font-size: 15px; font-weight: 600; transition: transform 0.15s, background 0.15s; }
-    .github-btn:hover { transform: translateY(-2px); background: rgba(255,255,255,0.16); }
+    .github-btn { display: inline-flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.7); color: #0b2a4a; text-decoration: none; border: 1px solid rgba(11,42,74,0.3); border-radius: 12px; padding: 12px 24px; font-size: 15px; font-weight: 600; transition: transform 0.15s, background 0.15s; }
+    .github-btn:hover { transform: translateY(-2px); background: #fff; }
     .github-btn svg { width: 22px; height: 22px; }
     .github-btn-dark { display: inline-flex; align-items: center; gap: 10px; background: transparent; color: #000; text-decoration: none; border: 1px solid rgba(0,0,0,0.35); border-radius: 12px; padding: 13px 28px; font-size: 16px; font-weight: 600; transition: transform 0.15s, background 0.15s; }
     .github-btn-dark:hover { transform: translateY(-2px); background: rgba(0,0,0,0.06); }
     .github-btn-dark svg { width: 22px; height: 22px; }
     .cta-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
     .features-note { text-align: center; color: var(--muted); font-size: 0.95rem; max-width: 640px; margin: 28px auto 0; }
-    .hero-sub { margin-top: 16px; font-size: 13px; color: rgba(255,255,255,0.55); }
+    .hero-sub { margin-top: 16px; font-size: 13px; color: #4a6a88; }
     .hero-sub + .hero-sub { margin-top: 6px; }
-    .hero-sub .source-link { color: rgba(255,255,255,0.6); }
+    .hero-sub .source-link { color: #4a6a88; }
 
     /* SCREENSHOTS */
-    .screenshots-section { background: #0c0c10; padding: 0 0 72px; position: relative; }
-    .screenshots-section::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 90% 50%, rgba(220,45,140,0.18) 0%, transparent 55%), radial-gradient(ellipse at 10% 50%, rgba(80,40,180,0.12) 0%, transparent 50%); pointer-events: none; }
+    .screenshots-section { background: #eaf4fe; padding: 0 0 72px; position: relative; }
+    .screenshots-section::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 90% 50%, rgba(63,193,250,0.22) 0%, transparent 55%), radial-gradient(ellipse at 10% 50%, rgba(29,118,212,0.10) 0%, transparent 50%); pointer-events: none; }
     .carousel-track {
       display: flex; gap: 16px;
       overflow-x: auto; scroll-snap-type: x mandatory;
       -webkit-overflow-scrolling: touch;
-      scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.2) transparent;
+      scrollbar-width: thin; scrollbar-color: rgba(11,42,74,0.25) transparent;
       padding: 0 40px; cursor: grab; user-select: none;
     }
     .carousel-track:active { cursor: grabbing; }
@@ -68,17 +68,17 @@
       width: min(720px, 85vw);
       aspect-ratio: 1440 / 900;
       border-radius: 12px; overflow: hidden;
-      border: 1px solid rgba(255,255,255,0.1);
-      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      border: 1px solid rgba(11,42,74,0.08);
+      box-shadow: 0 10px 36px rgba(16,56,134,0.25);
       scroll-snap-align: center;
       cursor: zoom-in;
       transition: transform 0.2s, box-shadow 0.2s;
     }
-    .carousel-item:hover { transform: translateY(-4px); box-shadow: 0 16px 48px rgba(0,0,0,0.6); }
+    .carousel-item:hover { transform: translateY(-4px); box-shadow: 0 16px 48px rgba(16,56,134,0.35); }
     .carousel-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .carousel-dots { display: flex; justify-content: center; gap: 6px; margin-top: 16px; }
-    .carousel-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.2); cursor: pointer; transition: background 0.2s, transform 0.2s; border: none; padding: 0; }
-    .carousel-dot.active { background: #0a84ff; transform: scale(1.3); }
+    .carousel-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(11,42,74,0.22); cursor: pointer; transition: background 0.2s, transform 0.2s; border: none; padding: 0; }
+    .carousel-dot.active { background: #1d76d4; transform: scale(1.3); }
     .screenshots-caption { text-align: center; margin-top: 12px; font-size: 13px; color: rgba(255,255,255,0.55); padding: 0 24px; }
 
     /* LIGHTBOX */
@@ -102,7 +102,7 @@
     .feature-card p { font-size: 0.9rem; color: var(--muted); line-height: 1.5; }
 
     /* PRODUCTIVITY BANNER */
-    .productivity-banner { background: linear-gradient(135deg, #0060c8 0%, #0071e3 100%); border-radius: 16px; padding: 28px 32px; margin: 40px 0 0; display: flex; align-items: center; gap: 20px; }
+    .productivity-banner { background: linear-gradient(135deg, #103886 0%, #1d76d4 100%); border-radius: 16px; padding: 28px 32px; margin: 40px 0 0; display: flex; align-items: center; gap: 20px; }
     .productivity-banner .pb-icon { font-size: 36px; flex-shrink: 0; }
     .productivity-banner h3 { font-size: 1.15rem; font-weight: 700; color: #fff; margin-bottom: 4px; }
     .productivity-banner p { font-size: 0.95rem; color: #fff; line-height: 1.5; }
@@ -123,17 +123,17 @@
     .step-text p { font-size: 0.9rem; color: var(--muted); }
 
     /* PRIVACY */
-    .privacy-bg { background: #0c0c10; color: #fff; position: relative; overflow: hidden; }
-    .privacy-bg::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 100% 60%, rgba(220,45,140,0.28) 0%, transparent 60%), radial-gradient(ellipse at 0% 40%, rgba(80,40,180,0.18) 0%, transparent 55%), radial-gradient(ellipse at 50% 0%, rgba(0,100,220,0.15) 0%, transparent 60%); pointer-events: none; z-index: 0; }
+    .privacy-bg { background: linear-gradient(165deg, #0b2a4a 0%, #103886 100%); color: #fff; position: relative; overflow: hidden; }
+    .privacy-bg::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 100% 60%, rgba(63,193,250,0.25) 0%, transparent 60%), radial-gradient(ellipse at 0% 40%, rgba(29,118,212,0.30) 0%, transparent 55%); pointer-events: none; z-index: 0; }
     .privacy-bg > * { position: relative; z-index: 1; }
-    .privacy-bg .section-label { color: #30d158; }
+    .privacy-bg .section-label { color: #7fe3a5; }
     .privacy-bg h2 { color: #fff; }
-    .privacy-bg .section-intro { color: rgba(255,255,255,0.55); }
+    .privacy-bg .section-intro { color: rgba(255,255,255,0.72); }
     .privacy-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
     .privacy-card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 24px; }
     .privacy-card .p-icon { font-size: 28px; margin-bottom: 12px; }
     .privacy-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 6px; color: #fff; }
-    .privacy-card p { font-size: 0.9rem; color: rgba(255,255,255,0.6); line-height: 1.5; }
+    .privacy-card p { font-size: 0.9rem; color: rgba(255,255,255,0.72); line-height: 1.5; }
     .no-cloud-badge { display: inline-flex; align-items: center; gap: 8px; background: rgba(48,209,88,0.1); border: 1px solid rgba(48,209,88,0.3); border-radius: 10px; padding: 10px 18px; color: #30d158; font-size: 14px; font-weight: 600; margin-top: 32px; }
 
     /* CTA */
@@ -151,7 +151,7 @@
     .divider { border: none; border-top: 1px solid var(--border); }
 
     /* FOCUS */
-    :focus-visible { outline: 2px solid #0a84ff; outline-offset: 3px; }
+    :focus-visible { outline: 2px solid #1d76d4; outline-offset: 3px; }
     .carousel-item:focus-visible { outline-offset: -3px; }
     .carousel-dot:focus-visible { outline-offset: 4px; }
     .lightbox-close:focus-visible { outline-color: #fff; }
@@ -199,20 +199,20 @@
 <!-- SCREENSHOTS -->
 <div class="screenshots-section">
   <div class="carousel-track" id="carousel" role="region" aria-roledescription="carousel" aria-label="App screenshots">
-    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: transcript view" onclick="openLightbox('screenshot-transcript.png', this)">
-      <img src="screenshot-transcript.png" alt="BoringMeeting — transcript view" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
+    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: recording in progress" onclick="openLightbox('screenshot-record.png', this)">
+      <img src="screenshot-record.png" alt="BoringMeeting — recording in progress with a big Stop button" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
     </div>
-    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: transcription settings" onclick="openLightbox('screenshot-transcription-settings.png', this)">
-      <img src="screenshot-transcription-settings.png" alt="BoringMeeting — transcription settings" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
+    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: transcript with speaker labels" onclick="openLightbox('screenshot-transcript.png', this)">
+      <img src="screenshot-transcript.png" alt="BoringMeeting — transcript with Me and Colleague labels" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
     </div>
     <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: trim recording" onclick="openLightbox('screenshot-trim.png', this)">
       <img src="screenshot-trim.png" alt="BoringMeeting — trim recording" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
     </div>
-    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: app settings" onclick="openLightbox('screenshot-settings.png', this)">
-      <img src="screenshot-settings.png" alt="BoringMeeting — app settings" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
-    </div>
     <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: language selection" onclick="openLightbox('screenshot-languages.png', this)">
       <img src="screenshot-languages.png" alt="BoringMeeting — language selection" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
+    </div>
+    <div class="carousel-item" role="button" tabindex="0" aria-label="Enlarge screenshot: interface settings and compact mode" onclick="openLightbox('screenshot-settings.png', this)">
+      <img src="screenshot-settings.png" alt="BoringMeeting — interface settings and compact mode" width="1440" height="900" loading="lazy" decoding="async" draggable="false">
     </div>
   </div>
   <div class="carousel-dots">
