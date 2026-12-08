@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Combine
+import ScreenCaptureKit
 import os
 
 /// Manages dual audio recording (microphone + system audio)
@@ -48,17 +49,17 @@ class AudioCaptureManager: NSObject, ObservableObject {
     /// Recording start time
     private var startTime: Date?
 
-    /// Callback for a lost source (re-attach gave up, stream stale, format rejected) or a write error.
-    /// Every report is fatal for the recording: the owner decides and stops it.
+    /// Callback for a fatal issue: a write error, or no source left for `AllLostPolicy.grace`.
+    /// Losing one source is not reported (it is absent until it comes back). The owner decides and stops the recording.
     var onCaptureIssue: ((CaptureIssue) -> Void)?
 
     private var sourceHealthTimer: Timer?
     /// Written from the audio / ScreenCaptureKit queues on every buffer, read on the main actor by the health timer:
     /// lock-protected so the two never race (a lock plus a plain `Date` store: no allocation per buffer).
+    /// `nil` while the source is absent (the stale check skips it).
     private let lastMicBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private let lastSystemBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
-    private var monitorSystemSource = false
-    /// Which sources are attached in this session. In this version nothing changes it after the start (losses are fatal).
+    /// Which sources are attached in this session; updated on every loss and attach.
     private var sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
     /// Sources already reported as lost, with the moment (seconds since start) each went away. Reset per recording.
     private var lostSources: [CaptureSource: TimeInterval] = [:]
@@ -76,7 +77,37 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private var systemRecoveringSince: TimeInterval?
     /// When system audio went away: the last buffer before the recovery started
     private var systemLostAt: Date?
-    
+
+    // MARK: Late attach
+
+    /// Tells whether a default input device exists without creating an `AVAudioEngine`.
+    private let inputProbe: InputDeviceProbe
+    /// One policy per source: decides when an absent source is tried again. Driven by the health timer tick.
+    private var micAttach = LateAttachPolicy(startAbsent: false)
+    private var systemAttach = LateAttachPolicy(startAbsent: false)
+    /// Default input device changes while the microphone is absent (the capture has its own listener while attached).
+    private let inputListener = DefaultInputListener()
+    /// Bumped at every session start, stop and abort: an async system try that finishes with an older token stops its
+    /// capture and attaches nothing.
+    private var attachToken = 0
+    /// Host-clock seconds when the first writer of the session started (the zero of the session timeline).
+    private var sessionStartHost: TimeInterval?
+    /// Sources that were attached at least once in this session (the all-lost report names only these).
+    private var everAttached: Set<CaptureSource> = []
+    /// Per source: when the last LATE attach happened (policy clock) and the health clock it set. A loss while the clock
+    /// is still that value means the source delivered nothing: it counts as a failed try, not as a stable attach.
+    private var lateAttachRecord: [CaptureSource: (policyTime: TimeInterval, clock: Date)] = [:]
+    /// The policies' clock is seconds since this system uptime; it starts at `settle` so their first deadline is "now".
+    private var attachClockBase: TimeInterval = 0
+    private var attachNow: TimeInterval { ProcessInfo.processInfo.systemUptime - attachClockBase }
+
+    // MARK: - Initialization
+
+    init(inputProbe: InputDeviceProbe = CoreAudioInputProbe()) {
+        self.inputProbe = inputProbe
+        super.init()
+    }
+
     // MARK: - Public Methods
     
     /// Start recording from microphone and system audio
@@ -98,63 +129,77 @@ class AudioCaptureManager: NSObject, ObservableObject {
         lostSources = [:]
         didReportWriteError = false
         sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
+        attachToken += 1
+        attachClockBase = ProcessInfo.processInfo.systemUptime - LateAttachPolicy.settle
+        everAttached = []
+        lateAttachRecord = [:]
 
         // Step 1: Create recording folder
         let folderURL = try createRecordingFolder()
         recordingFolderURL = folderURL
-        
-        // Step 2: Create microphone capture and start to get format.
-        // No input device is not fatal by itself: the recording may run on system audio only.
+        // The zero of the session timeline: before any await, so a late track is not skewed by the start latency
+        sessionStartHost = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+
+        // Both captures exist for the whole session, also the one that is not capturing (it may attach later).
         let mic = MicrophoneCapture()
-        var micResult = SourceStartResult.started
+        micCapture = mic
+        let system = SystemAudioCapture()
+        systemCapture = system
+        wireMicEvents(mic)
+        wireSystemEvents(system)
+
+        // Step 2: Start the microphone to get its format.
+        // No input device is not fatal by itself: the recording may run on system audio only.
+        var micResult = SourceStartResult.absent
         var micError: Error?
-        do {
-            try mic.start()
-        } catch AudioCaptureError.noMicrophoneFound {
-            micResult = .absent
-        } catch {
-            micResult = .failed
-            micError = error
+        if inputProbe.hasDefaultInputDevice() {
+            do {
+                try mic.start()
+                micResult = .started
+            } catch AudioCaptureError.noMicrophoneFound {
+                micResult = .absent
+            } catch {
+                micResult = .failed
+                micError = error
+            }
         }
-        if StartPlan.decide(mic: micResult, system: .failed) == .failMic, let micError {
-            micCapture = mic
+        if micResult == .failed, let micError {
             throw micError
         }
 
         var micFormat: AVAudioFormat?
         if micResult == .started {
-            micCapture = mic
             guard let format = mic.recordingFormat else {
                 throw AudioCaptureError.invalidAudioFormat
             }
             micFormat = format
         } else {
-            // Not capturing: no mic capture object, no mic.caf, no health monitoring
-            mic.stop()
+            // Not capturing: no mic.caf and no health monitoring until it attaches
             print("⚠️ No microphone found")
         }
-        
-        // Step 3: Try to create system audio capture (optional while a microphone is attached)
-        let system = SystemAudioCapture()
-        systemCapture = system
-        
+
+        // Step 3: Try to start system audio (optional while a microphone is attached)
         var systemFormat: AVAudioFormat?
         var systemResult = SourceStartResult.started
+        var systemStartError: Error?
         do {
             try await system.start()
             systemFormat = system.recordingFormat
         } catch {
             print("⚠️ System audio capture failed: \(error.localizedDescription)")
-            print("📝 Recording microphone only. Grant Screen Recording permission in System Settings for system audio.")
+            if micResult == .started {
+                print("📝 Recording microphone only. Grant Screen Recording permission in System Settings for system audio.")
+            }
             systemResult = .failed
+            systemStartError = error
             system.stop()
-            systemCapture = nil
         }
         try Task.checkCancellation()
 
         // A system stream without a usable format cannot be the only source
         if micResult == .absent, systemResult == .started, systemFormat == nil {
             systemResult = .failed
+            system.stop()
         }
         switch StartPlan.decide(mic: micResult, system: systemResult) {
         case .proceed: break
@@ -164,116 +209,31 @@ class AudioCaptureManager: NSObject, ObservableObject {
         sourceAvailability = SourceAvailability(
             microphone: micResult == .started ? .attached : .absent(since: 0, retry: true),
             systemAudio: systemResult == .started ? .attached : .absent(since: 0, retry: true))
-        
-        // Step 4: Create file writers (only for attached sources)
-        var micWriter: AudioFileWriter?
+        everAttached = sourceAvailability.attached
+
+        // Step 4: Create file writers and the audio callbacks (only for attached sources)
         if let micFormat {
-            let micFileURL = folderURL.appendingPathComponent("mic.caf")
-            let writer = try AudioFileWriter(
-                url: micFileURL,
-                sampleRate: micFormat.sampleRate,
-                channels: micFormat.channelCount
-            )
-            writer.onWriteError = { [weak self] error in
-                Task { @MainActor in
-                    self?.reportWriteError(error)
-                }
-            }
-            // A format we cannot write is a lost microphone (fatal), not a storage problem.
-            writer.onFormatRejected = { [weak self] spec in
-                Task { @MainActor in
-                    print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch)")
-                    self?.reportLoss(.microphone, at: Date())
-                }
-            }
-            self.micWriter = writer
-            try writer.start()
-            micWriter = writer
+            try attachMicrophone(mic, format: micFormat, folder: folderURL, late: false)
+        }
+        if let systemFormat, systemResult == .started {
+            try attachSystem(system, format: systemFormat, folder: folderURL, late: false)
         }
 
-        // Only create system writer if system audio is available
-        if let systemFormat = systemFormat {
-            let systemFileURL = folderURL.appendingPathComponent("system.caf")
-            let systemWriter = try AudioFileWriter(
-                url: systemFileURL,
-                sampleRate: systemFormat.sampleRate,
-                channels: systemFormat.channelCount
-            )
-            systemWriter.onWriteError = { [weak self] error in
-                Task { @MainActor in
-                    self?.reportWriteError(error)
-                }
-            }
-            self.systemWriter = systemWriter
-            try systemWriter.start()
-        }
-        
-        // Step 6: Setup audio callbacks
-        if micResult == .started {
-            let micClock = lastMicBufferAt
-            mic.onAudioBuffer = { [weak self, weak micWriter] buffer, time in
-                micClock.withLock { $0 = Date() }
-                micWriter?.write(buffer, at: time)
+        configureSourceHealthMonitoring(micAvailable: micFormat != nil, systemAvailable: systemResult == .started)
+        startLateAttach(micAttached: micFormat != nil, systemAttached: systemResult == .started,
+                        systemStartError: systemStartError)
 
-                Task { @MainActor in
-                    self?.inputLevel = mic.inputLevel
-                }
-            }
-
-            mic.onConfigurationChanged = { [weak self] in
-                self?.lastMicBufferAt.withLock { $0 = Date() }
-                self?.micLostAt = nil
-            }
-
-            // Re-attach gave up: the existing stop path takes over.
-            mic.onEngineFailed = { [weak self] in
-                guard let self else { return }
-                let lostAt = self.micLostAt ?? Date()
-                self.setMicRecovering(false)
-                self.reportLoss(.microphone, at: lostAt)
-                self.micLostAt = nil
-            }
-
-            mic.onRecoveryChanged = { [weak self] recovering in
-                self?.setMicRecovering(recovering)
-            }
-        
-        }
-        
-        // Setup system audio callback only if available
-        if let system = systemCapture {
-            let systemClock = lastSystemBufferAt
-            system.onAudioBuffer = { [weak systemWriter] buffer, time in
-                systemClock.withLock { $0 = Date() }
-                systemWriter?.write(buffer, at: time)
-            }
-
-            // Re-attach gave up: the existing stop path takes over.
-            system.onStreamFailed = { [weak self] _ in
-                guard let self else { return }
-                let lostAt = self.systemLostAt ?? self.lastSystemBufferAt.withLock { $0 } ?? Date()
-                self.setSystemRecovering(false)
-                self.reportLoss(.systemAudio, at: lostAt)
-                self.systemLostAt = nil
-            }
-
-            system.onRecoveryChanged = { [weak self] recovering in
-                self?.setSystemRecovering(recovering)
-            }
-        }
-
-        configureSourceHealthMonitoring(micAvailable: micCapture != nil, systemAvailable: systemCapture != nil)
-        
-        // Step 7: Start duration timer
+        // Step 5: Start duration timer
         startDurationTimer()
-        
+
         isRecording = true
         updateReconnecting()
     }
-    
+
     /// Release everything a failed or cancelled start attempt created.
     /// Deletes the attempt's folder when it holds no usable audio.
     private func abortStart() {
+        stopLateAttach()
         micCapture?.onAudioBuffer = nil
         micCapture?.onConfigurationChanged = nil
         micCapture?.onEngineFailed = nil
@@ -298,40 +258,48 @@ class AudioCaptureManager: NSObject, ObservableObject {
         inputLevel = 0.0
 
         if let folderURL = recordingFolderURL {
-            let fm = FileManager.default
-            let names = (try? fm.contentsOfDirectory(atPath: folderURL.path)) ?? []
-            let entries: [(name: String, bytes: Int64)] = names.map { name in
-                let attrs = try? fm.attributesOfItem(atPath: folderURL.appendingPathComponent(name).path)
-                return (name, (attrs?[.size] as? NSNumber)?.int64Value ?? 0)
-            }
-            if RecordingFolderPolicy.isDiscardableAfterFailedStop(entries: entries) {
-                try? fm.removeItem(at: folderURL)
-            }
+            discardFolderIfUnusable(folderURL)
         }
         recordingFolderURL = nil
+    }
+
+    /// Removes the folder when it holds no usable audio (all files tiny or none).
+    private func discardFolderIfUnusable(_ folderURL: URL) {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: folderURL.path)) ?? []
+        let entries: [(name: String, bytes: Int64)] = names.map { name in
+            let attrs = try? fm.attributesOfItem(atPath: folderURL.appendingPathComponent(name).path)
+            return (name, (attrs?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+        if RecordingFolderPolicy.isDiscardableAfterFailedStop(entries: entries) {
+            try? fm.removeItem(at: folderURL)
+        }
     }
 
     /// Stop recording, mix audio files, and report which file to save
     func stopRecording() async -> RecordingStopResult {
         guard isRecording else { return .failed }
-        
+
+        // Nothing may attach or start from here on (also cancels an in-flight try)
+        stopLateAttach()
+
         // Stop duration timer
         durationTimer?.invalidate()
         durationTimer = nil
         sourceHealthTimer?.invalidate()
         sourceHealthTimer = nil
-        
+
         // Stop captures (this also cancels any pending re-attach)
         micCapture?.onRecoveryChanged = nil
         micCapture?.stop()
         micCapture = nil
         resetRecoveryState()
-        
+
         systemCapture?.onRecoveryChanged = nil
         systemCapture?.onStreamFailed = nil
         systemCapture?.stop()
         systemCapture = nil
-        
+
         // Finalize both files independently: a failure of one must not skip the other
         WriterFinalizer.finalizeAll([micWriter, systemWriter])
         let fm = FileManager.default
@@ -360,6 +328,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         
         switch StopTrackPlan.plan(mic: micInfo, system: systemInfo) {
         case .none:
+            discardFolderIfUnusable(folderURL)
             recordingFolderURL = nil
             return .failed
         case .single(let source, let discard):
@@ -396,6 +365,311 @@ class AudioCaptureManager: NSObject, ObservableObject {
         }
     }
     
+    // MARK: - Sources that come and go
+
+    /// Callbacks that do not depend on a writer: set once per session, also for a capture that is not running yet.
+    private func wireMicEvents(_ mic: MicrophoneCapture) {
+        mic.onConfigurationChanged = { [weak self] in
+            self?.lastMicBufferAt.withLock { $0 = Date() }
+            self?.micLostAt = nil
+        }
+
+        // Re-attach gave up: the microphone is absent until a late attach brings it back.
+        mic.onEngineFailed = { [weak self] in
+            guard let self else { return }
+            let lostAt = self.micLostAt ?? Date()
+            let delivered = self.deliveredSinceLateAttach(.microphone)
+            self.setMicRecovering(false)
+            self.sourceLost(.microphone, at: lostAt, retry: true, delivered: delivered)
+            self.micLostAt = nil
+        }
+
+        mic.onRecoveryChanged = { [weak self] recovering in
+            self?.setMicRecovering(recovering)
+        }
+    }
+
+    private func wireSystemEvents(_ system: SystemAudioCapture) {
+        // Re-attach gave up: system audio is absent; `permanent` (the user stopped sharing) is never retried.
+        system.onStreamFailed = { [weak self] permanent in
+            guard let self else { return }
+            let lostAt = self.systemLostAt ?? self.lastSystemBufferAt.withLock { $0 } ?? Date()
+            let delivered = self.deliveredSinceLateAttach(.systemAudio)
+            self.setSystemRecovering(false)
+            self.sourceLost(.systemAudio, at: lostAt, retry: !permanent, delivered: delivered)
+            self.systemLostAt = nil
+        }
+
+        system.onRecoveryChanged = { [weak self] recovering in
+            self?.setSystemRecovering(recovering)
+        }
+    }
+
+    /// Creates a writer (callbacks wired) for a source's file. Not started.
+    private func makeWriter(url: URL, format: AVAudioFormat, source: CaptureSource) throws -> AudioFileWriter {
+        let writer = try AudioFileWriter(url: url, sampleRate: format.sampleRate, channels: format.channelCount)
+        writer.onWriteError = { [weak self] error in
+            Task { @MainActor in
+                self?.reportWriteError(error)
+            }
+        }
+        if source == .microphone {
+            let token = attachToken
+            // A format we cannot write is an absent microphone (retried), not a storage problem.
+            writer.onFormatRejected = { [weak self] spec in
+                Task { @MainActor in
+                    // A late report of an old writer must not touch a newer session
+                    guard let self, token == self.attachToken, self.isRecording,
+                          self.sourceAvailability.state(.microphone) == .attached else { return }
+                    print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch)")
+                    self.micCapture?.stop()
+                    self.sourceLost(.microphone, at: Date(), retry: true)
+                }
+            }
+        }
+        return writer
+    }
+
+    /// Creates the writer on first attach (a late one is aligned on the session timeline) or reuses the existing one
+    /// (its long-gap allowance was armed BEFORE the capture started, see the attempt functions), then routes the capture's buffers to it.
+    private func attachMicrophone(_ mic: MicrophoneCapture, format: AVAudioFormat, folder: URL, late: Bool) throws {
+        let writer: AudioFileWriter
+        if let existing = micWriter {
+            writer = existing
+            writer.resetFormatRejection()
+        } else {
+            writer = try makeWriter(url: folder.appendingPathComponent("mic.caf"), format: format, source: .microphone)
+            try writer.start()
+            if late, let sessionStartHost { writer.anchor(sessionStartHost: sessionStartHost) }
+            micWriter = writer
+        }
+        let micClock = lastMicBufferAt
+        mic.onAudioBuffer = { [weak self, weak writer, weak mic] buffer, time in
+            micClock.withLock { $0 = Date() }
+            writer?.write(buffer, at: time)
+
+            Task { @MainActor in
+                if let mic { self?.inputLevel = mic.inputLevel }
+            }
+        }
+    }
+
+    private func attachSystem(_ system: SystemAudioCapture, format: AVAudioFormat, folder: URL, late: Bool) throws {
+        let writer: AudioFileWriter
+        if let existing = systemWriter {
+            writer = existing
+        } else {
+            writer = try makeWriter(url: folder.appendingPathComponent("system.caf"), format: format, source: .systemAudio)
+            try writer.start()
+            if late, let sessionStartHost { writer.anchor(sessionStartHost: sessionStartHost) }
+            systemWriter = writer
+        }
+        let systemClock = lastSystemBufferAt
+        system.onAudioBuffer = { [weak writer] buffer, time in
+            systemClock.withLock { $0 = Date() }
+            writer?.write(buffer, at: time)
+        }
+    }
+
+    /// Sets up one policy per source for the session. A source that is absent now counts the start as its first try.
+    private func startLateAttach(micAttached: Bool, systemAttached: Bool, systemStartError: Error?) {
+        micAttach = LateAttachPolicy(startAbsent: !micAttached)
+        systemAttach = LateAttachPolicy(startAbsent: !systemAttached)
+        if !micAttached {
+            _ = micAttach.deadlineReached(now: attachNow)
+            _ = micAttach.tryFinished(success: false, now: attachNow)
+            startInputListener()
+        }
+        if !systemAttached {
+            _ = systemAttach.deadlineReached(now: attachNow)
+            _ = systemAttach.tryFinished(success: false, now: attachNow)
+            if let systemStartError, Self.isPermanent(systemStartError) {
+                _ = systemAttach.sourceLost(now: attachNow, retry: false)
+            }
+        }
+    }
+
+    /// Nothing attaches after this: policies stopped, listener removed, in-flight tries invalidated.
+    private func stopLateAttach() {
+        attachToken += 1
+        _ = micAttach.stop()
+        _ = systemAttach.stop()
+        inputListener.stop()
+        inputListener.onChange = nil
+    }
+
+    /// The user or the system ended capture on purpose (SCStream codes that are never retried).
+    private static func isPermanent(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == SCStreamErrorDomain else { return false }
+        return !SystemRestartPolicy.isRestartable(code: nsError.code)
+    }
+
+    private func startInputListener() {
+        guard !inputListener.isListening else { return }
+        inputListener.onChange = { [weak self] in
+            guard let self, self.isRecording else { return }
+            _ = self.micAttach.deviceEvent(now: self.attachNow)
+        }
+        inputListener.start()
+    }
+
+    /// False only for a source that attached late and has not delivered a single buffer since (health clock untouched).
+    private func deliveredSinceLateAttach(_ source: CaptureSource) -> Bool {
+        guard let record = lateAttachRecord[source] else { return true }
+        let clock = source == .microphone ? lastMicBufferAt.withLock { $0 } : lastSystemBufferAt.withLock { $0 }
+        return clock != record.clock
+    }
+
+    private func applyPolicyLoss(_ source: CaptureSource, retry: Bool, now: TimeInterval) {
+        switch source {
+        case .microphone: _ = micAttach.sourceLost(now: now, retry: retry)
+        case .systemAudio: _ = systemAttach.sourceLost(now: now, retry: retry)
+        }
+    }
+
+    /// A source went away (re-attach gave up, format rejected, stream ended). Never fatal by itself:
+    /// it becomes absent and the late attach takes over (unless `retry` is false).
+    /// `delivered` must be read before the recovery flag is cleared (that refreshes the health clock); nil reads it here.
+    private func sourceLost(_ source: CaptureSource, at date: Date, retry: Bool, delivered: Bool? = nil) {
+        guard isRecording else { return }
+        let delivered = delivered ?? deliveredSinceLateAttach(source)
+        let atElapsed = elapsed(at: date)
+        print("⚠️ Audio source absent: \(source) at \(String(format: "%.1f", atElapsed))s (retry: \(retry))")
+        sourceAvailability.markAbsent(source, at: atElapsed, retry: retry)
+        // Policy time of the loss: a late attach that never delivered a buffer counts as a failed try (backoff grows)
+        var policyNow = attachNow
+        if let record = lateAttachRecord[source] {
+            if !delivered { policyNow = record.policyTime }
+            lateAttachRecord[source] = nil
+        }
+        // No stale buffer may reach the writer or refresh the health clock while the source is absent
+        switch source {
+        case .microphone:
+            micCapture?.onAudioBuffer = nil
+            lastMicBufferAt.withLock { $0 = nil }
+            inputLevel = 0.0
+            startInputListener()
+        case .systemAudio:
+            systemCapture?.onAudioBuffer = nil
+            lastSystemBufferAt.withLock { $0 = nil }
+        }
+        applyPolicyLoss(source, retry: retry, now: policyNow)
+        updateReconnecting()
+    }
+
+    private func sourceAttached(_ source: CaptureSource) {
+        print("✅ Audio source attached: \(source)")
+        sourceAvailability.markAttached(source)
+        everAttached.insert(source)
+        let attachedClock = Date()
+        lateAttachRecord[source] = (attachNow, attachedClock)
+        switch source {
+        case .microphone:
+            lastMicBufferAt.withLock { $0 = attachedClock }
+            micLostAt = nil
+            inputListener.stop()
+            inputListener.onChange = nil
+        case .systemAudio:
+            lastSystemBufferAt.withLock { $0 = attachedClock }
+            systemLostAt = nil
+        }
+        updateReconnecting()
+    }
+
+    /// Called on every health tick: starts a try for a source whose deadline is due.
+    private func driveLateAttach() {
+        if micAttach.deadlineReached(now: attachNow) == .tryNow {
+            attemptMicrophoneAttach()
+        }
+        // Never overlap an SCK start with the capture's own recovery
+        if !systemRecovering, systemAttach.deadlineReached(now: attachNow) == .tryNow {
+            attemptSystemAttach()
+        }
+    }
+
+    /// Synchronous: `MicrophoneCapture.start()` is, so no completion can arrive after a stop.
+    private func attemptMicrophoneAttach() {
+        guard let mic = micCapture, let folder = recordingFolderURL, inputProbe.hasDefaultInputDevice() else {
+            _ = micAttach.tryFinished(success: false, now: attachNow)
+            return
+        }
+        // Armed before the capture starts: a returning source's first buffer may fill a long gap. It stays armed
+        // if this try fails (the next try arms it again; only a timed buffer of a later attach consumes it).
+        micWriter?.allowLongGap(upTo: SessionTimeline.maxLateFill)
+        mic.onAudioBuffer = nil
+        do {
+            try mic.start()
+            guard let format = mic.recordingFormat else { throw AudioCaptureError.invalidAudioFormat }
+            try attachMicrophone(mic, format: format, folder: folder, late: true)
+        } catch {
+            mic.stop()
+            print("⚠️ Microphone late attach failed: \(error.localizedDescription)")
+            _ = micAttach.tryFinished(success: false, now: attachNow)
+            return
+        }
+        if micAttach.tryFinished(success: true, now: attachNow) == .stopStartedCapture {
+            mic.stop()
+            return
+        }
+        sourceAttached(.microphone)
+    }
+
+    private func attemptSystemAttach() {
+        guard let system = systemCapture else {
+            _ = systemAttach.tryFinished(success: false, now: attachNow)
+            return
+        }
+        let token = attachToken
+        systemWriter?.allowLongGap(upTo: SessionTimeline.maxLateFill)
+        system.onAudioBuffer = nil
+        Task { @MainActor [weak self] in
+            var failure: Error?
+            do {
+                try await system.start()
+            } catch {
+                failure = error
+            }
+            guard let self else {
+                system.stop()
+                return
+            }
+            self.systemAttachFinished(system, token: token, failure: failure)
+        }
+    }
+
+    private func systemAttachFinished(_ system: SystemAudioCapture, token: Int, failure: Error?) {
+        // Stopped, cancelled or a newer session: the stream it just started must not stay alive, nothing is attached
+        guard token == attachToken, isRecording, system === systemCapture else {
+            system.stop()
+            return
+        }
+        if let failure {
+            print("⚠️ System audio late attach failed: \(failure.localizedDescription)")
+            _ = systemAttach.tryFinished(success: false, now: attachNow)
+            if Self.isPermanent(failure) {
+                _ = systemAttach.sourceLost(now: attachNow, retry: false)
+            }
+            return
+        }
+        do {
+            guard let format = system.recordingFormat, let folder = recordingFolderURL else {
+                throw AudioCaptureError.invalidAudioFormat
+            }
+            try attachSystem(system, format: format, folder: folder, late: true)
+        } catch {
+            system.stop()
+            print("⚠️ System audio late attach failed: \(error.localizedDescription)")
+            _ = systemAttach.tryFinished(success: false, now: attachNow)
+            return
+        }
+        if systemAttach.tryFinished(success: true, now: attachNow) == .stopStartedCapture {
+            system.stop()
+            return
+        }
+        sourceAttached(.systemAudio)
+    }
+
     // MARK: - Private Methods
     
     /// Create recording folder with timestamp
@@ -428,8 +702,6 @@ class AudioCaptureManager: NSObject, ObservableObject {
     }
 
     private func configureSourceHealthMonitoring(micAvailable: Bool, systemAvailable: Bool) {
-        monitorSystemSource = systemAvailable
-
         let now = Date()
         lastMicBufferAt.withLock { $0 = micAvailable ? now : nil }
         lastSystemBufferAt.withLock { $0 = systemAvailable ? now : nil }
@@ -493,23 +765,25 @@ class AudioCaptureManager: NSObject, ObservableObject {
         guard isRecording else { return }
 
         updateReconnecting()
+        driveLateAttach()
+        evaluateAllLost()
 
         let stale = SourceLossPolicy.staleSources(
             now: Date(),
             lastMic: lastMicBufferAt.withLock { $0 },
             lastSystem: lastSystemBufferAt.withLock { $0 },
-            monitorSystem: monitorSystemSource,
+            monitorSystem: true,
             micRecovering: micRecovering,
             systemRecovering: systemRecovering,
             timeout: sourceDropoutTimeout
         )
 
-        // A stale mic first gets a re-attach; it stops the recording only if that gives up.
+        // A stale mic first gets a re-attach; if that gives up the source becomes absent (late attach).
         if stale.contains(.microphone) {
             micCapture?.sourceStale()
         }
 
-        // A stale system stream also gets a re-attach first; it is a loss only if that gives up.
+        // A stale system stream also gets a re-attach first; if that gives up the source becomes absent.
         if stale.contains(.systemAudio) {
             systemCapture?.sourceStale()
         }
@@ -520,13 +794,16 @@ class AudioCaptureManager: NSObject, ObservableObject {
         max(0, date.timeIntervalSince(startTime ?? date))
     }
 
-    /// A source is gone for good. Reported once per source; the owner stops the recording.
-    private func reportLoss(_ source: CaptureSource, at date: Date) {
-        guard isRecording, lostSources[source] == nil else { return }
-        let atElapsed = elapsed(at: date)
-        lostSources[source] = atElapsed
-        print("⚠️ Audio source lost: \(source) at \(String(format: "%.1f", atElapsed))s")
-        onCaptureIssue?(.sourcesLost(SourceLoss(sources: [source], atElapsed: atElapsed)))
+    /// Both sources stayed absent for the grace period: report it once. The owner stops the recording.
+    private func evaluateAllLost() {
+        guard isRecording, lostSources.isEmpty else { return }
+        guard case .stop(let atElapsed) = AllLostPolicy.decide(sourceAvailability, nowElapsed: elapsed(at: Date())) else { return }
+        // Only sources that were attached at some point were "lost" (a system-only session never had a microphone).
+        // Defensive: with none (cannot happen after a successful start) name both.
+        let sources = everAttached.isEmpty ? [.microphone, .systemAudio] : everAttached
+        lostSources = Dictionary(uniqueKeysWithValues: sources.map { ($0, atElapsed) })
+        print("⚠️ No audio source left since \(String(format: "%.1f", atElapsed))s")
+        onCaptureIssue?(.sourcesLost(SourceLoss(sources: sources, atElapsed: atElapsed)))
     }
 
     private func reportWriteError(_ error: Error) {
@@ -536,11 +813,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
         onCaptureIssue?(.writeError(error.localizedDescription))
     }
 
-    /// Sources this recording captures: only the ones that were attached at start.
+    /// Sources this recording has captured at some point (the ones the all-lost report names).
+    /// Empty when no session is active.
     var capturedSources: Set<CaptureSource> {
-        var sources: Set<CaptureSource> = []
-        if micCapture != nil { sources.insert(.microphone) }
-        if systemCapture != nil { sources.insert(.systemAudio) }
-        return sources
+        guard micCapture != nil || systemCapture != nil else { return [] }
+        return everAttached.isEmpty ? [.microphone, .systemAudio] : everAttached
     }
 }

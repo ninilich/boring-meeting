@@ -418,6 +418,11 @@ class SystemAudioCapture: NSObject, ObservableObject {
             attemptID += 1
             awaitingFirstBuffer = false
             teardownStream()
+            // The user or the system ended capture on purpose (declined, stopped sharing): no further attempts
+            if !SystemRestartPolicy.isRestartable(code: lastStreamErrorCode) {
+                apply(policy.streamStopped(code: lastStreamErrorCode, now: now))
+                return
+            }
         }
         apply(policy.startFinished(success: success, now: now))
     }
