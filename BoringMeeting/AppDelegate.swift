@@ -930,10 +930,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     /// Duration stored with the meeting. For the all-lost forced stop it is the moment the last source went away
     /// (the same time the stop message names): the grace period after that holds no audio. Other stops use the wall clock.
     private func savedDuration() -> TimeInterval {
-        if case .sourcesLost(let loss)? = pendingStopReason {
-            return min(max(0, loss.atElapsed), recordingDuration)
-        }
-        return recordingDuration
+        SavedDuration.forStop(reason: pendingStopReason, wallClock: recordingDuration)
     }
 
     /// Returns false when the recording could not be saved.

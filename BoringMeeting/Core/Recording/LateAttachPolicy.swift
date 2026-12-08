@@ -45,6 +45,15 @@ nonisolated struct LateAttachPolicy: Equatable {
         state = startAbsent ? .waiting(until: Self.settle, attempt: 0) : .attached
     }
 
+    /// Policy of a source that was absent at the start: the start counts as its first (failed) try at `attemptedAt`,
+    /// so the next try follows after the first backoff.
+    static func startedAbsent(attemptedAt now: TimeInterval) -> LateAttachPolicy {
+        var policy = LateAttachPolicy(startAbsent: true)
+        _ = policy.deadlineReached(now: now)
+        _ = policy.tryFinished(success: false, now: now)
+        return policy
+    }
+
     var isTrying: Bool {
         if case .trying = state { return true }
         return false
