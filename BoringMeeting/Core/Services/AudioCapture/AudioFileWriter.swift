@@ -325,6 +325,11 @@ class AudioFileWriter {
         print("✅ Recording finalized: \(String(format: "%.1f", duration))s, \(totalFramesWritten) frames")
     }
     
+    /// Frames written so far (read after `finalize()` for the final count)
+    var framesWritten: Int64 {
+        Int64(totalFramesWritten)
+    }
+
     /// Get total recording duration
     var duration: TimeInterval {
         return Double(totalFramesWritten) / fileFormat.sampleRate

@@ -8,7 +8,7 @@
         "Search your recordings by title or transcript, and browse them grouped by day",
         "Compact mode: a small floating recorder with a big Start/Stop button, which can also open automatically when a recording starts (Settings → Interface)",
         "A fresh look: a bigger, clearer Start/Stop button, a refreshed app icon and better VoiceOver support",
-        "Recording keeps going when you switch headphones, microphones, speakers or displays",
+        "Recording keeps going when you switch headphones, microphones, speakers or displays, and it now also starts without a microphone (it records the computer's sound)",
         "Safer recording: a warning when disk space is low, a clear message if a recording cannot start, and if it has to stop you are told why and everything recorded so far is kept",
         "More reliable transcription: it waits while you record, and Retry works right after your Mac wakes",
         "This is the last App Store release. Future versions are published as open source releases (Check for updates in About tells you). Your data is not transferred, so switching means reinstalling the app"

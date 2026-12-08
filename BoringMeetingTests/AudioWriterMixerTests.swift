@@ -241,6 +241,55 @@ final class AudioWriterMixerTests: XCTestCase {
         try assertRamp(try readAll(url, total: 10_000), total: 10_000)
     }
 
+    // MARK: framesWritten (assumed: `var framesWritten: Int64 { get }`, valid after finalize() drains the queue)
+
+    private func hostTime(_ seconds: Double) -> AVAudioTime {
+        AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds))
+    }
+
+    func testFramesWrittenIsZeroForFreshWriter() throws {
+        let (w, _) = try newWriter()
+        XCTAssertEqual(w.framesWritten, 0)
+        w.finalize()
+        XCTAssertEqual(w.framesWritten, 0)
+    }
+
+    func testFramesWrittenCountsWrittenFrames() throws {
+        let (w, url) = try newWriter()
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 4_800))
+        w.finalize()
+        XCTAssertEqual(w.framesWritten, 4_800)
+        XCTAssertEqual(w.framesWritten, try frameCount(url).frames)
+    }
+
+    func testFramesWrittenAccumulatesAcrossBuffers() throws {
+        let (w, url) = try newWriter()
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 4_800))
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 1_200))
+        w.finalize()
+        XCTAssertEqual(w.framesWritten, 6_000)
+        XCTAssertEqual(w.framesWritten, try frameCount(url).frames)
+    }
+
+    func testFramesWrittenIncludesGapSilenceFrames() throws {
+        let (w, url) = try newWriter()
+        let t0 = 2_000.0
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 48_000), at: hostTime(t0))
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 48_000), at: hostTime(t0 + 3)) // 2 s gap
+        w.finalize()
+        XCTAssertEqual(Double(w.framesWritten), 4 * 48_000, accuracy: 480)
+        XCTAssertEqual(w.framesWritten, try frameCount(url).frames)
+    }
+
+    func testFramesWrittenStableAfterRepeatedFinalizeAndLateWrite() throws {
+        let (w, _) = try newWriter()
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 4_800))
+        w.finalize()
+        w.finalize()
+        w.write(try makeBuffer(rate: 48_000, channels: 1, frames: 4_800))
+        XCTAssertEqual(w.framesWritten, 4_800)
+    }
+
     func testBufferSizesAroundSliceBoundaryExact() throws {
         for n in [4_095, 4_096, 4_097, 8_192, 8_193] {
             let (w, url) = try newWriter("b\(n).caf", channels: 2)
