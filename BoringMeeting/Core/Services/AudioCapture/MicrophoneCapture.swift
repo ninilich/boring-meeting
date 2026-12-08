@@ -28,7 +28,7 @@ class MicrophoneCapture: ObservableObject {
     private var lastReportedRecovering = false
     private var zeroWatch = ZeroWatch()
     /// Extra trigger next to the engine notification: the system default input device changed.
-    private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private let inputListener: DefaultInputListener
 
     /// Callback for captured audio buffers
     var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
@@ -49,13 +49,13 @@ class MicrophoneCapture: ObservableObject {
 
     // MARK: - Initialization
 
-    init() {}
+    /// `inputListener` is owned by this capture (it sets its callback); do not share one with another owner.
+    init(inputListener: DefaultInputListener? = nil) {
+        self.inputListener = inputListener ?? DefaultInputListener()
+    }
 
     deinit {
-        if let block = defaultInputListener {
-            var address = Self.defaultInputAddress
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
-        }
+        // The listener removes its own block in its deinit.
         inputNode?.removeTap(onBus: 0)
         audioEngine?.stop()
     }
@@ -69,6 +69,12 @@ class MicrophoneCapture: ObservableObject {
         }
 
         print("🎤 Starting microphone capture...")
+
+        // Re-callable after a give-up or a failed start: drop everything a previous run may have left behind.
+        cancelTimer()
+        tearDownEngine()
+        awaitingFirstBuffer = false
+        inputListener.stop()
 
         coalescer = MicRestartCoalescer()
         lastReportedRecovering = false
@@ -101,7 +107,9 @@ class MicrophoneCapture: ObservableObject {
             print("✅ Microphone capture started")
         } catch {
             input.removeTap(onBus: 0)
+            engine.stop()
             audioEngine = nil
+            inputNode = nil
             recordingFormat = nil
             throw AudioCaptureError.audioEngineStartFailed(error.localizedDescription)
         }
@@ -185,35 +193,16 @@ class MicrophoneCapture: ObservableObject {
         }
     }
 
-    nonisolated private static var defaultInputAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-    }
-
     private func addDefaultInputListener() {
-        removeDefaultInputListener()
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in
-                self?.handleDefaultInputChange()
-            }
+        inputListener.onChange = { [weak self] in
+            self?.handleDefaultInputChange()
         }
-        var address = Self.defaultInputAddress
-        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
-        if status == noErr {
-            defaultInputListener = block
-        } else {
-            print("⚠️ Could not listen for default input changes (\(status))")
-        }
+        inputListener.start()
     }
 
     private func removeDefaultInputListener() {
-        guard let block = defaultInputListener else { return }
-        var address = Self.defaultInputAddress
-        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, block)
-        defaultInputListener = nil
+        inputListener.stop()
+        inputListener.onChange = nil
     }
 
     /// Goes through the same coalescer as the engine notification, so bursts merge and restarts never overlap.
@@ -257,6 +246,7 @@ class MicrophoneCapture: ObservableObject {
             recordingFormat = nil
             isCapturing = false
             inputLevel = 0.0
+            removeDefaultInputListener()
             notifyRecoveryIfChanged()
             onEngineFailed?()
             return

@@ -249,7 +249,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             }
 
             // Re-attach gave up: the existing stop path takes over.
-            system.onStreamFailed = { [weak self] in
+            system.onStreamFailed = { [weak self] _ in
                 guard let self else { return }
                 let lostAt = self.systemLostAt ?? self.lastSystemBufferAt.withLock { $0 } ?? Date()
                 self.setSystemRecovering(false)
