@@ -418,4 +418,36 @@ final class AudioFileWriterAnchorTests: XCTestCase {
         XCTAssertEqual(w.framesWritten, 20 * 4_000)
         XCTAssertEqual(try length(url), 20 * 4_000)
     }
+
+    // MARK: write after finalize / finalize ordering
+
+    func testWriteAfterFinalizeLeavesFramesAndFileUnchanged() throws {
+        let (w, url) = try newWriter()
+        w.write(try makeBuffer())
+        w.finalize()
+        let framesBefore = w.framesWritten
+        let lenBefore = try length(url)
+        w.write(try makeBuffer(seconds: 2), at: at(900))
+        w.write(try makeBuffer(seconds: 2))
+        XCTAssertEqual(w.framesWritten, framesBefore)
+        XCTAssertEqual(try length(url), lenBefore)
+        XCTAssertEqual(lenBefore, Int64(rate))
+    }
+
+    func testWritesEnqueuedBeforeFinalizeAreAllCounted() throws {
+        let (w, url) = try newWriter()
+        for _ in 0..<50 { w.write(try makeBuffer(seconds: 0.1)) }
+        w.finalize()
+        XCTAssertEqual(w.framesWritten, 50 * 1_600)
+        XCTAssertEqual(try length(url), 50 * 1_600)
+    }
+
+    func testSecondFinalizeIsHarmless() throws {
+        let (w, url) = try newWriter()
+        w.write(try makeBuffer())
+        w.finalize()
+        w.finalize()
+        XCTAssertEqual(w.framesWritten, Int64(rate))
+        XCTAssertEqual(try length(url), Int64(rate))
+    }
 }

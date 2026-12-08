@@ -147,7 +147,7 @@ class AudioFileWriter {
     /// `time` is the buffer's capture time. With a valid host time, gaps are filled with silence on the
     /// write queue; without one the buffer is simply appended.
     func write(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime? = nil) {
-        guard isWriting, let file = audioFile else { return }
+        guard isWriting else { return }
         guard buffer.frameLength > 0 else { return }
 
         // Plain value computed here; all gap logic runs on the write queue
@@ -160,7 +160,9 @@ class AudioFileWriter {
         let arrival = AVAudioTime.seconds(forHostTime: mach_absolute_time())
 
         writeQueue.async { [weak self] in
-            self?.writeOnQueue(buffer, at: seconds, arrival: arrival, to: file)
+            // `finalize()` clears the file on this queue: nothing is written after it returned
+            guard let self, let file = self.audioFile else { return }
+            self.writeOnQueue(buffer, at: seconds, arrival: arrival, to: file)
         }
     }
 

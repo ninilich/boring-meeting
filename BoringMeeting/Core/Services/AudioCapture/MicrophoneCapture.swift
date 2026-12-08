@@ -3,6 +3,20 @@ import AVFoundation
 import Combine
 import CoreAudio
 
+typealias AudioBufferHandler = (AVAudioPCMBuffer, AVAudioTime) -> Void
+
+/// Storage for an audio callback that is read on an audio / ScreenCaptureKit queue while the main actor replaces it.
+/// The getter copies the closure out under the lock; the caller invokes it outside the lock.
+final class AudioBufferHandlerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: AudioBufferHandler?
+
+    var handler: AudioBufferHandler? {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); defer { lock.unlock() }; stored = newValue }
+    }
+}
+
 /// Captures audio from microphone using AVAudioEngine
 @MainActor
 class MicrophoneCapture: ObservableObject {
@@ -30,8 +44,12 @@ class MicrophoneCapture: ObservableObject {
     /// Extra trigger next to the engine notification: the system default input device changed.
     private let inputListener: DefaultInputListener
 
-    /// Callback for captured audio buffers
-    var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+    /// Callback for captured audio buffers. Read on the tap thread, replaced on the main actor: lock-protected.
+    var onAudioBuffer: AudioBufferHandler? {
+        get { bufferHandler.handler }
+        set { bufferHandler.handler = newValue }
+    }
+    private let bufferHandler = AudioBufferHandlerBox()
 
     /// Hardware input format (read before the tap is installed). The writer converts to its fixed file format.
     private(set) var recordingFormat: AVAudioFormat?
@@ -168,7 +186,8 @@ class MicrophoneCapture: ObservableObject {
                 self.calculateInputLevel(buffer: buffer)
                 self.watchForZeros(allZero: allZero, token: token)
             }
-            self.onAudioBuffer?(buffer, time)
+            // Copied out under the lock, called outside it
+            self.bufferHandler.handler?(buffer, time)
         }
     }
 

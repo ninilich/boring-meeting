@@ -833,7 +833,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
 
         // A loss reported before the phase became `.recording` was held back; handle it now (it clears itself:
-        // the first handling stops the recording, and the capture manager reports each loss only once).
+        // the first handling stops the recording; the manager reports only a write error or the all-lost stop, once).
         if let earlyIssue { handleCaptureIssue(earlyIssue) }
     }
 

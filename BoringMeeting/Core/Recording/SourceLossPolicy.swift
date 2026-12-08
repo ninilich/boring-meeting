@@ -29,7 +29,9 @@ nonisolated enum StopReason: Equatable {
     case systemSleep(atElapsed: TimeInterval)
 }
 
-/// There is no "continue" outcome and no restart action: any loss that reaches the policy stops the recording.
+/// There is no "continue" outcome and no restart action: whatever reaches the policy as an issue stops the recording.
+/// The manager only reports a write error, sleep (by the owner) and the all-lost stop (no source left for the grace
+/// period); losing one source is not reported.
 nonisolated enum LossDecision: Equatable {
     case ignore
     case stop(StopReason)
@@ -40,7 +42,8 @@ nonisolated enum SourceLossPolicy {
     static let writeErrorMessage = "Recording was stopped because audio could not be written to disk. Your storage may be full or the file system is unavailable."
 
     /// phase != .recording -> ignore; writeError -> stop(.writeError); willSleep -> stop(.systemSleep);
-    /// sourcesLost: restricted to `captured`, empty -> ignore, otherwise stop(.sourcesLost). Any loss is fatal.
+    /// sourcesLost: restricted to `captured`, empty -> ignore, otherwise stop(.sourcesLost).
+    /// Fatal are only a write error, sleep and the all-lost stop; one lost source never reaches this function.
     static func decide(issue: CaptureIssue, phase: RecordingPhase, captured: Set<CaptureSource>) -> LossDecision {
         guard phase == .recording else { return .ignore }
         switch issue {

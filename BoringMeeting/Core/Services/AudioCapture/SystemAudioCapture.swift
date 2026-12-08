@@ -53,8 +53,13 @@ class SystemAudioCapture: NSObject, ObservableObject {
     /// True while `start()` is in flight (a second call throws instead of building a second stream).
     private var isStarting = false
 
-    /// Callback for captured audio buffers (same interface as MicrophoneCapture)
-    var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+    /// Callback for captured audio buffers (same interface as MicrophoneCapture). Read on the sample queue,
+    /// replaced on the main actor: lock-protected.
+    var onAudioBuffer: AudioBufferHandler? {
+        get { bufferHandler.handler }
+        set { bufferHandler.handler = newValue }
+    }
+    private let bufferHandler = AudioBufferHandlerBox()
     
     /// System audio format (usually 48kHz stereo)
     private(set) var audioFormat: AVAudioFormat?
@@ -218,8 +223,9 @@ class SystemAudioCapture: NSObject, ObservableObject {
         // Create output handler
         let output = SystemAudioStreamOutput()
         output.onFirstBuffer = onFirstBuffer
-        output.onAudioBuffer = { [weak self] buffer, time in
-            self?.onAudioBuffer?(buffer, time)
+        let box = bufferHandler
+        output.onAudioBuffer = { buffer, time in
+            box.handler?(buffer, time)
         }
         
         // Add audio output
@@ -432,7 +438,12 @@ class SystemAudioCapture: NSObject, ObservableObject {
 
 private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
     
-    var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+    /// Set on the main actor, read on the sample queue: lock-protected.
+    var onAudioBuffer: AudioBufferHandler? {
+        get { bufferHandler.handler }
+        set { bufferHandler.handler = newValue }
+    }
+    private let bufferHandler = AudioBufferHandlerBox()
     /// One-shot, fired for the first delivered buffer (a single hop to the main actor, nothing per buffer).
     var onFirstBuffer: (() -> Void)?
     /// Only touched on the serial sample queue.
@@ -470,7 +481,7 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
         if !clockUsable { presentationSeconds = nil }
         let audioTime = SystemAudioCapture.audioTime(presentationSeconds: presentationSeconds)
 
-        onAudioBuffer?(pcmBuffer, audioTime)
+        bufferHandler.handler?(pcmBuffer, audioTime)
 
         if !firstBufferDone {
             firstBufferDone = true
