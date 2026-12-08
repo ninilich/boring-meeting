@@ -22,9 +22,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
     /// Error message if something goes wrong
     @Published var errorMessage: String?
 
-    /// True while a source is being re-attached for more than a moment (drives the "Reconnecting audio..." hint)
-    @Published private(set) var isReconnecting = false
-    
+    /// Status hint while the recording is not fully healthy (reconnecting, a source missing); nil otherwise
+    @Published private(set) var sourceHint: SourceHint?
+
     // MARK: - Private Properties
     
     /// Microphone capture
@@ -58,6 +58,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private let lastMicBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private let lastSystemBufferAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private var monitorSystemSource = false
+    /// Which sources are attached in this session. In this version nothing changes it after the start (losses are fatal).
+    private var sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
     /// Sources already reported as lost, with the moment (seconds since start) each went away. Reset per recording.
     private var lostSources: [CaptureSource: TimeInterval] = [:]
     private var didReportWriteError = false
@@ -95,6 +97,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private func performStart() async throws {
         lostSources = [:]
         didReportWriteError = false
+        sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
 
         // Step 1: Create recording folder
         let folderURL = try createRecordingFolder()
@@ -158,6 +161,9 @@ class AudioCaptureManager: NSObject, ObservableObject {
         case .failNoSources: throw AudioCaptureError.noAudioSources
         case .failMic: throw micError ?? AudioCaptureError.invalidAudioFormat
         }
+        sourceAvailability = SourceAvailability(
+            microphone: micResult == .started ? .attached : .absent(since: 0, retry: true),
+            systemAudio: systemResult == .started ? .attached : .absent(since: 0, retry: true))
         
         // Step 4: Create file writers (only for attached sources)
         var micWriter: AudioFileWriter?
@@ -262,6 +268,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         startDurationTimer()
         
         isRecording = true
+        updateReconnecting()
     }
     
     /// Release everything a failed or cancelled start attempt created.
@@ -287,6 +294,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         sourceHealthTimer?.invalidate()
         sourceHealthTimer = nil
         isRecording = false
+        updateReconnecting()
         inputLevel = 0.0
 
         if let folderURL = recordingFolderURL {
@@ -340,6 +348,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         systemWriter = nil
         
         isRecording = false
+        updateReconnecting()
         inputLevel = 0.0
         
         guard let folderURL = recordingFolderURL, let micURL, let systemURL else {
@@ -474,10 +483,10 @@ class AudioCaptureManager: NSObject, ObservableObject {
         // Either source recovering drives the hint; the earlier start counts. A source that is not captured never does.
         let recovering = micRecovering || systemRecovering
         let since = [micRecoveringSince, systemRecoveringSince].compactMap { $0 }.min()
-        let show = ReconnectHint.isVisible(recovering: recovering, since: since,
-                                           now: ProcessInfo.processInfo.systemUptime,
-                                           phaseIsRecording: isRecording)
-        if show != isReconnecting { isReconnecting = show }
+        let hint = ReconnectHint.hint(recovering: recovering, recoveringSince: since,
+                                      now: ProcessInfo.processInfo.systemUptime,
+                                      availability: sourceAvailability, phaseIsRecording: isRecording)
+        if hint != sourceHint { sourceHint = hint }
     }
 
     private func checkSourceHealth() {

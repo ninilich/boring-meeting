@@ -37,8 +37,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     @Published var recordingInterruptedMessage = ""
     /// Why the running recording is being stopped by the app itself (not by the user); shown after the save
     private var pendingStopReason: StopReason?
-    /// Mirror of `AudioCaptureManager.isReconnecting` for the views (shown only while recording).
-    @Published private(set) var isReconnectingAudio = false
+    /// Mirror of `AudioCaptureManager.sourceHint` for the views (nil unless recording and something is off).
+    @Published private(set) var sourceHint: SourceHint?
 
     /// Single source of truth for the recording lifecycle; `isRecording` and
     /// `isFinalizingRecording` are mirrors for the views.
@@ -143,10 +143,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             }
         }
         
-        audioCaptureManager?.$isReconnecting
+        audioCaptureManager?.$sourceHint
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] in self?.isReconnectingAudio = $0 }
+            .sink { [weak self] in self?.sourceHint = $0 }
             .store(in: &cancellables)
 
         // Create menu bar icon based on persisted setting
@@ -461,15 +461,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             $recordingDuration.map { _ in () }.eraseToAnyPublisher(),
             $showRecordingInterruptedAlert.map { _ in () }.eraseToAnyPublisher(),
             $recordingInterruptedMessage.map { _ in () }.eraseToAnyPublisher(),
-            $isReconnectingAudio.map { _ in () }.eraseToAnyPublisher()
+            $sourceHint.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] in
             guard let self else { return }
             self.compactPanel?.setState(self.currentCompactState())
-            self.compactPanel?.setReconnecting(self.isReconnectingAudio)
+            self.compactPanel?.setHint(self.sourceHint)
         }
-        panel.setReconnecting(isReconnectingAudio)
+        panel.setHint(sourceHint)
         return panel
     }
 

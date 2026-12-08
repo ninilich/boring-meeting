@@ -21,4 +21,32 @@ nonisolated enum ReconnectHint {
     static func caption(compact: Bool) -> String {
         compact ? "Reconnecting..." : "Reconnecting audio..."
     }
+
+    /// What the hint shows. Priority: not recording -> nil; no source -> `.noSources`; a recovery longer than the
+    /// delay -> `.reconnecting`; then the steady "one source missing" states (shown immediately).
+    static func hint(recovering: Bool, recoveringSince: TimeInterval?, now: TimeInterval,
+                     availability: SourceAvailability, phaseIsRecording: Bool) -> SourceHint? {
+        guard phaseIsRecording else { return nil }
+        if availability.attached.isEmpty { return .noSources }
+        if isVisible(recovering: recovering, since: recoveringSince, now: now, phaseIsRecording: true) {
+            return .reconnecting
+        }
+        if availability.state(.microphone) != .attached { return .noMicrophone }
+        if availability.state(.systemAudio) != .attached { return .noSystemAudio }
+        return nil
+    }
+
+    static func caption(_ hint: SourceHint, compact: Bool) -> String {
+        switch hint {
+        case .reconnecting: return caption(compact: compact)
+        case .noMicrophone: return compact ? "No microphone" : "No microphone, recording system audio"
+        case .noSystemAudio: return compact ? "No system audio" : "No system audio, recording microphone"
+        case .noSources: return compact ? "No audio" : "No audio source, waiting..."
+        }
+    }
+}
+
+/// A short status shown next to the recording control while the recording is not fully healthy.
+nonisolated enum SourceHint: Equatable {
+    case reconnecting, noMicrophone, noSystemAudio, noSources
 }

@@ -11,7 +11,7 @@ final class CompactPanelModel: ObservableObject {
     @Published var state: CompactRecorderState
     @Published var metrics: CompactMetrics
     @Published var flags: CompactAccessibilityFlags
-    @Published var isReconnecting = false
+    @Published var hint: SourceHint?
 
     init(state: CompactRecorderState, metrics: CompactMetrics, flags: CompactAccessibilityFlags) {
         self.state = state
@@ -29,7 +29,7 @@ private struct CompactPanelRoot: View {
     var body: some View {
         CompactRecorderView(state: model.state, level: level.level, metrics: model.metrics,
                             accessibilityOverride: model.flags, showsChrome: false,
-                            isReconnecting: model.isReconnecting,
+                            hint: model.hint,
                             onPrimary: onPrimary, onExpand: onExpand)
     }
 }
@@ -93,10 +93,10 @@ final class CompactPanelController {
 
     // MARK: Inputs
 
-    /// "Reconnecting..." caption while a source is being re-attached (only shown in the recording state).
-    func setReconnecting(_ reconnecting: Bool) {
-        guard !isTornDown, model.isReconnecting != reconnecting else { return }
-        model.isReconnecting = reconnecting
+    /// Short status caption (reconnecting, a source missing); only shown in the recording state.
+    func setHint(_ hint: SourceHint?) {
+        guard !isTornDown, model.hint != hint else { return }
+        model.hint = hint
     }
 
     func setState(_ newState: CompactRecorderState) {
