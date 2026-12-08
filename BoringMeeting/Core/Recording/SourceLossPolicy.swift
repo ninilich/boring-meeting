@@ -6,7 +6,9 @@ nonisolated enum CaptureSource: Hashable, Comparable {
 
 /// Sources that went away and the moment (seconds since the recording started) the first one did.
 nonisolated struct SourceLoss: Equatable {
+    /// Sources that were ever attached and are gone. A single source when only one was ever attached (e.g. system-only start).
     let sources: Set<CaptureSource>
+    /// For the all-lost stop: the moment the last source went away (not the stop moment, which is the grace period later).
     let atElapsed: TimeInterval
 
     /// Two losses that reached the manager close together: one stop names all sources, at the earlier moment.
@@ -72,6 +74,8 @@ nonisolated enum SourceLossPolicy {
 
     /// "Recording stopped: the microphone was lost at 12:34. What was recorded is saved. Start a new recording to continue."
     /// system: "...: system audio was lost at ..."; both: "...: the microphone and system audio were lost at ..."
+    /// The both-sources wording is the normal one for the all-lost stop; the single-source wording applies when only
+    /// one source was ever attached.
     /// `atElapsed` is the moment the source went away, not the stop moment.
     static func stopMessage(for loss: SourceLoss, saved: Bool) -> String {
         let what: String

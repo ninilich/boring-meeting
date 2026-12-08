@@ -927,18 +927,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         notifyForcedStopIfNeeded(reason, saved: saved)
     }
 
+    /// Duration stored with the meeting. For the all-lost forced stop it is the moment the last source went away
+    /// (the same time the stop message names): the grace period after that holds no audio. Other stops use the wall clock.
+    private func savedDuration() -> TimeInterval {
+        if case .sourcesLost(let loss)? = pendingStopReason {
+            return min(max(0, loss.atElapsed), recordingDuration)
+        }
+        return recordingDuration
+    }
+
     /// Returns false when the recording could not be saved.
     @discardableResult
     private func handleStopResult(_ result: RecordingStopResult) -> Bool {
         switch result {
         case .saved(let url):
-            saveMeeting(audioURL: url, duration: recordingDuration)
+            saveMeeting(audioURL: url, duration: savedDuration())
             print("✅ Recording saved successfully")
             // A forced stop already posted its own notification
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             return true
         case .savedMicOnlyAfterMixFailure(let url):
-            saveMeeting(audioURL: url, duration: recordingDuration)
+            saveMeeting(audioURL: url, duration: savedDuration())
             print("⚠️ Recording saved with microphone track only (mix failed)")
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             presentInfoAlert(
@@ -947,7 +956,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             )
             return true
         case .savedSystemOnlyAfterMixFailure(let url):
-            saveMeeting(audioURL: url, duration: recordingDuration)
+            saveMeeting(audioURL: url, duration: savedDuration())
             print("⚠️ Recording saved with system audio track only (mix failed, microphone track unusable)")
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             presentInfoAlert(
