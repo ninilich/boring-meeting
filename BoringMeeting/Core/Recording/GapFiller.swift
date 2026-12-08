@@ -22,7 +22,8 @@ nonisolated enum GapFiller {
         firstTime: TimeInterval,
         framesWritten: Int64,
         sampleRate: Double,
-        bufferTime: TimeInterval
+        bufferTime: TimeInterval,
+        maxGap: TimeInterval = GapFiller.maxGap
     ) -> Decision {
         guard firstTime.isFinite, bufferTime.isFinite, firstTime >= 0, bufferTime >= 0,
               sampleRate.isFinite, sampleRate > 0, framesWritten >= 0 else {
@@ -61,5 +62,36 @@ nonisolated enum GapFiller {
             remaining -= piece
         }
         return result
+    }
+}
+
+/// Pure math for aligning a source that attaches after the session started (spec 3.5).
+nonisolated enum SessionTimeline {
+    /// A late source may be filled with silence up to this long (instead of `GapFiller.maxGap`).
+    static let maxLateFill: TimeInterval = 24 * 3600
+
+    /// Frames of silence before the first buffer of a late source. Uses `firstBuffer` (host seconds) when it is
+    /// finite and not before `sessionStart`, otherwise `attachedAt`. Returns 0 when the lead is within the jitter
+    /// threshold, beyond `cap`, or when any input is invalid.
+    static func leadFrames(
+        sessionStart: TimeInterval,
+        firstBuffer: TimeInterval?,
+        attachedAt: TimeInterval,
+        sampleRate: Double,
+        cap: TimeInterval = SessionTimeline.maxLateFill
+    ) -> Int64 {
+        guard sessionStart.isFinite, sessionStart >= 0, sampleRate.isFinite, sampleRate > 0, cap.isFinite else { return 0 }
+        let target: TimeInterval
+        if let firstBuffer, firstBuffer.isFinite, firstBuffer >= sessionStart {
+            target = firstBuffer
+        } else {
+            guard attachedAt.isFinite, attachedAt >= 0 else { return 0 }
+            target = attachedAt
+        }
+        let lead = target - sessionStart
+        guard lead.isFinite, lead > GapFiller.threshold, lead <= cap else { return 0 }
+        let frames = lead * sampleRate
+        guard frames.isFinite, frames < Double(Int64.max) else { return 0 }
+        return Int64(frames)
     }
 }
