@@ -67,6 +67,8 @@ class AudioCaptureManager: NSObject, ObservableObject {
     private var lastMicTryAt: TimeInterval?
     /// A device event asked for the next mic try (only such tries start the throttle window; deadline polls never do).
     private var micTryFromDeviceEvent = false
+    /// The single pending re-check of a device event that arrived inside the throttle window.
+    private var deferredDeviceEvent: Task<Void, Never>?
     private static let micTryThrottle: TimeInterval = 3
     /// Which sources are attached in this session; updated on every loss and attach.
     private var sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
@@ -127,7 +129,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
          makeWriter: @escaping (URL, Double, UInt32) throws -> TrackWriting = {
              try AudioFileWriter(url: $0, sampleRate: $1, channels: $2)
          },
-         makeInputListener: @escaping @MainActor () -> InputListening = { DefaultInputListener() },
+         makeInputListener: @escaping @MainActor () -> InputListening = { DefaultInputListener(watchesExtended: true) },
          recordingsRoot: @escaping () throws -> URL = { try AppSettings.ensureRecordingsRootExists() }) {
         self.inputProbe = inputProbe
         self.clock = clock
@@ -161,6 +163,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         didReportWriteError = false
         sourceAvailability = SourceAvailability(microphone: .attached, systemAudio: .attached)
         attachToken += 1
+        cancelDeferredDeviceEvent()
         attachClockBase = clock.uptime - LateAttachPolicy.settle
         everAttached = []
         lateAttachRecord = [:]
@@ -535,6 +538,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
         _ = systemAttach.stop()
         inputListener.stop()
         inputListener.onChange = nil
+        cancelDeferredDeviceEvent()
     }
 
     /// The user or the system ended capture on purpose (SCStream codes that are never retried).
@@ -551,11 +555,43 @@ class AudioCaptureManager: NSObject, ObservableObject {
             // A flapping default input (Bluetooth profile switch) must not start an engine every 0.5 s;
             // the policy deadline poll still runs
             guard DeviceEventThrottle.shouldTry(now: self.attachNow, lastTry: self.lastMicTryAt,
-                                                minInterval: Self.micTryThrottle) else { return }
-            self.micTryFromDeviceEvent = true
-            _ = self.micAttach.deviceEvent(now: self.attachNow)
+                                                minInterval: Self.micTryThrottle) else {
+                self.scheduleDeferredDeviceEvent()
+                return
+            }
+            self.requestDeviceEventTry()
         }
         inputListener.start()
+    }
+
+    /// A device event inside the throttle window is not lost: one re-check runs when the window has passed
+    /// (the data source switch of a plugged headset can land right after the first event).
+    private func scheduleDeferredDeviceEvent() {
+        guard deferredDeviceEvent == nil else { return }
+        let remaining = Self.micTryThrottle - (lastMicTryAt.map { attachNow - $0 } ?? 0)
+        let delay = max(remaining, 0) + 0.1
+        let token = attachToken
+        deferredDeviceEvent = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, token == self.attachToken else { return }
+            self.deferredDeviceEvent = nil
+            guard self.isRecording else { return }
+            self.requestDeviceEventTry()
+        }
+    }
+
+    /// Asks the policy for a try after a device event. Without a scheduled try the flag stays off, so a later
+    /// deadline-poll try does not start the throttle window.
+    private func requestDeviceEventTry() {
+        micTryFromDeviceEvent = true
+        if micAttach.deviceEvent(now: attachNow) == .none {
+            micTryFromDeviceEvent = false
+        }
+    }
+
+    private func cancelDeferredDeviceEvent() {
+        deferredDeviceEvent?.cancel()
+        deferredDeviceEvent = nil
     }
 
     /// False only for a source that attached late and has not delivered a single buffer since (real buffers only).
@@ -611,6 +647,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             micLostAt = nil
             inputListener.stop()
             inputListener.onChange = nil
+            cancelDeferredDeviceEvent()
         case .systemAudio:
             lastSystemBufferAt.withLock { $0 = attachedClock }
             systemLostAt = nil
@@ -638,7 +675,14 @@ class AudioCaptureManager: NSObject, ObservableObject {
 
     /// Synchronous: `MicrophoneCapture.start()` is, so no completion can arrive after a stop.
     private func attemptMicrophoneAttach() {
-        guard let mic = micCapture, let folder = recordingFolderURL, inputProbe.hasDefaultInputDevice() else {
+        let probe = inputProbe.hasDefaultInputDevice()
+        print("🎙️ Microphone late attach try: input device probe \(probe ? "found a device" : "found no device")"
+              + (micTryFromDeviceEvent ? " (device event)" : ""))
+        guard let mic = micCapture, let folder = recordingFolderURL, probe else {
+            if micTryFromDeviceEvent {
+                lastMicTryAt = attachNow
+                micTryFromDeviceEvent = false
+            }
             _ = micAttach.tryFinished(success: false, now: attachNow)
             return
         }
@@ -667,6 +711,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             mic.stop()
             return
         }
+        print("🎙️ Microphone late attach succeeded")
         sourceAttached(.microphone)
     }
 
