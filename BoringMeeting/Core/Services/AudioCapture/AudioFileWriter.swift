@@ -1,6 +1,5 @@
 import Foundation
 import AVFoundation
-import os
 
 /// Writes audio buffers to CAF file with Apple Lossless compression
 class AudioFileWriter {
@@ -10,12 +9,7 @@ class AudioFileWriter {
     private var audioFile: AVAudioFile?
     private let fileURL: URL
     private var isWriting = false
-    /// Written on `writeQueue`, read from any thread (the manager reads it mid-recording): lock-protected.
-    private let frameCount = OSAllocatedUnfairLock<Int64>(initialState: 0)
-    private var totalFramesWritten: Int64 {
-        get { frameCount.withLock { $0 } }
-        set { frameCount.withLock { $0 = newValue } }
-    }
+    private var totalFramesWritten: AVAudioFrameCount = 0
     
     /// Queue for sequential writes
     private let writeQueue = DispatchQueue(
@@ -40,10 +34,6 @@ class AudioFileWriter {
     /// Audio dropped in a row as overlapping. Only touched on `writeQueue`.
     private var droppedSeconds: TimeInterval = 0
     private static let maxDroppedSeconds: TimeInterval = 1
-    /// Host second the session started at, set by `anchor`; consumed by the first buffer. Only touched on `writeQueue`.
-    private var anchorHost: TimeInterval?
-    /// One-shot gap limit set by `allowLongGap`; consumed by the next timed buffer. Only touched on `writeQueue`.
-    private var longGapLimit: TimeInterval?
 
     /// Called on the write queue when a buffer fails to write to disk
     var onWriteError: ((Error) -> Void)?
@@ -118,36 +108,11 @@ class AudioFileWriter {
         }
     }
     
-    /// For a source that attaches after the session started: the first buffer is preceded by silence so the file
-    /// lines up with the session timeline (host seconds). Call after `start()` and before the first write.
-    func anchor(sessionStartHost: TimeInterval) {
-        guard sessionStartHost.isFinite, sessionStartHost >= 0 else { return }
-        writeQueue.async { [weak self] in
-            self?.anchorHost = sessionStartHost
-        }
-    }
-
-    /// One-shot, for a source that returns after a loss: the next timed buffer may fill a gap up to `limit` seconds
-    /// (instead of `GapFiller.maxGap`), and the re-anchor guard uses the same limit for that buffer.
-    func allowLongGap(upTo limit: TimeInterval) {
-        guard limit.isFinite, limit > 0 else { return }
-        writeQueue.async { [weak self] in
-            self?.longGapLimit = limit
-        }
-    }
-
-    /// A source that re-attaches with the same rejected format must be reported again (the dedupe is per attach).
-    func resetFormatRejection() {
-        writeQueue.async { [weak self] in
-            self?.lastRejectedSpec = nil
-        }
-    }
-
     /// Write audio buffer to file
     /// `time` is the buffer's capture time. With a valid host time, gaps are filled with silence on the
     /// write queue; without one the buffer is simply appended.
     func write(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime? = nil) {
-        guard isWriting else { return }
+        guard isWriting, let file = audioFile else { return }
         guard buffer.frameLength > 0 else { return }
 
         // Plain value computed here; all gap logic runs on the write queue
@@ -156,48 +121,27 @@ class AudioFileWriter {
             return AVAudioTime.seconds(forHostTime: time.hostTime)
         }()
 
-        // Host time of the arrival: the fallback for an anchored first buffer that carries no usable time
-        let arrival = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-
         writeQueue.async { [weak self] in
-            // `finalize()` clears the file on this queue: nothing is written after it returned
-            guard let self, let file = self.audioFile else { return }
-            self.writeOnQueue(buffer, at: seconds, arrival: arrival, to: file)
+            self?.writeOnQueue(buffer, at: seconds, to: file)
         }
     }
 
     /// Runs on `writeQueue`. Inserts silence for a timestamp gap, drops overlapping buffers, then writes.
-    private func writeOnQueue(_ buffer: AVAudioPCMBuffer, at seconds: TimeInterval?, arrival: TimeInterval,
-                              to file: AVAudioFile) {
-        // A late source: silence up to the first buffer, then the timeline continues right after it
-        if let anchor = anchorHost {
-            anchorHost = nil
-            let rate = fileSpec.sampleRate
-            let lead = SessionTimeline.leadFrames(sessionStart: anchor, firstBuffer: seconds, attachedAt: arrival, sampleRate: rate)
-            if lead > 0 {
-                insertSilence(frames: lead, file: file)
-                if let seconds, seconds.isFinite, seconds >= 0 {
-                    timelineStart = seconds - Double(totalFramesWritten) / rate
-                }
-            }
-        }
+    private func writeOnQueue(_ buffer: AVAudioPCMBuffer, at seconds: TimeInterval?, to file: AVAudioFile) {
         if let seconds, seconds.isFinite, seconds >= 0 {
             let rate = fileSpec.sampleRate
-            let written = totalFramesWritten
-            // A returning source may fill a longer gap once; everything else keeps the usual limit
-            let limit = longGapLimit ?? GapFiller.maxGap
-            longGapLimit = nil
+            let written = Int64(totalFramesWritten)
             // The first timed buffer anchors the timeline
             var first = timelineStart ?? (seconds - Double(written) / rate)
             let gap = seconds - (first + Double(written) / rate)
-            if abs(gap) > limit {
+            if abs(gap) > GapFiller.maxGap {
                 // Clock anomaly (jump, new stream with a restarted timeline): re-anchor, write without filling
                 first = seconds - Double(written) / rate
                 print("⚠️ Audio timeline re-anchored after a \(String(format: "%.1f", gap))s jump")
                 droppedSeconds = 0
             }
             timelineStart = first
-            switch GapFiller.decide(firstTime: first, framesWritten: written, sampleRate: rate, bufferTime: seconds, maxGap: limit) {
+            switch GapFiller.decide(firstTime: first, framesWritten: written, sampleRate: rate, bufferTime: seconds) {
             case .write:
                 droppedSeconds = 0
             case .insertSilence(let frames):
@@ -350,7 +294,7 @@ class AudioFileWriter {
     private func writeToFile(_ buffer: AVAudioPCMBuffer, file: AVAudioFile, reportError: Bool = true) -> Error? {
         do {
             try file.write(from: buffer)
-            frameCount.withLock { $0 += Int64(buffer.frameLength) }
+            totalFramesWritten += buffer.frameLength
             return nil
         } catch {
             print("❌ Audio write error: \(error.localizedDescription)")
@@ -381,11 +325,6 @@ class AudioFileWriter {
         print("✅ Recording finalized: \(String(format: "%.1f", duration))s, \(totalFramesWritten) frames")
     }
     
-    /// Frames written so far (read after `finalize()` for the final count)
-    var framesWritten: Int64 {
-        totalFramesWritten
-    }
-
     /// Get total recording duration
     var duration: TimeInterval {
         return Double(totalFramesWritten) / fileFormat.sampleRate

@@ -154,24 +154,6 @@ final class RecordingStartFailureTests: XCTestCase {
         }
     }
 
-    func testNoAudioSources() {
-        let f = RecordingStartFailure.make(error: AudioCaptureError.noAudioSources, mic: .granted)
-        XCTAssertEqual(f?.title, "No audio to record")
-        XCTAssertEqual(f?.message, "No microphone was found and system audio could not be captured. Connect a microphone or choose an input device in System Settings > Sound, then try again.")
-        XCTAssertNil(f?.pane)
-        XCTAssertEqual(f, RecordingStartFailure.make(error: AudioCaptureError.noAudioSources, mic: .granted))
-    }
-
-    func testNoAudioSourcesDoesNotLookLikeNoMicrophone() {
-        let a = RecordingStartFailure.make(error: AudioCaptureError.noAudioSources, mic: .granted)
-        let b = RecordingStartFailure.make(error: AudioCaptureError.noMicrophoneFound, mic: .granted)
-        XCTAssertNotEqual(a, b)
-    }
-
-    func testMicDeniedWinsOverNoAudioSources() {
-        XCTAssertEqual(RecordingStartFailure.make(error: AudioCaptureError.noAudioSources, mic: .denied), .micDenied)
-    }
-
     func testDiskFull() {
         let f = RecordingStartFailure.make(error: AudioCaptureError.diskFull, mic: .granted)
         XCTAssertEqual(f?.title, "Not enough disk space")
@@ -293,17 +275,6 @@ final class StartRetryPolicyTests: XCTestCase {
         for e in errors {
             XCTAssertFalse(StartRetryPolicy.shouldRetry(error: e, attempt: 1), "\(e)")
         }
-    }
-
-    func testNoAudioSourcesRetriedOnceOnAttemptOneOnly() {
-        let e = AudioCaptureError.noAudioSources
-        XCTAssertTrue(StartRetryPolicy.shouldRetry(error: e, attempt: 1))
-        for attempt in [Int.min, -1, 0, 2, 3, Int.max] {
-            XCTAssertFalse(StartRetryPolicy.shouldRetry(error: e, attempt: attempt), "attempt \(attempt)")
-        }
-        // repeated calls give the same answer
-        XCTAssertTrue(StartRetryPolicy.shouldRetry(error: e, attempt: 1))
-        XCTAssertFalse(StartRetryPolicy.shouldRetry(error: CancellationError(), attempt: 1))
     }
 
     func testOtherAttemptsNeverRetry() {

@@ -18,8 +18,8 @@ struct CompactRecorderView: View {
     var accessibilityOverride: CompactAccessibilityFlags?
     /// false: no material, tint, hairline or clip; the panel shell (NSVisualEffectView) provides them.
     var showsChrome: Bool = true
-    /// Reconnecting or a source missing: while recording, a short caption replaces the level bars.
-    var hint: SourceHint?
+    /// A source is being re-attached: while recording, a short caption replaces the level bars.
+    var isReconnecting: Bool = false
     let onPrimary: () -> Void
     let onExpand: () -> Void
 
@@ -111,12 +111,11 @@ struct CompactRecorderView: View {
                     .minimumScaleFactor(0.7)   // deliberate exception to fixed type: keeps H:MM:SS inside the 64 pt column
             }
             .frame(height: metrics.timerFontSize * 1.25)
-            if state.showsLevel, let hint {
-                Text(ReconnectHint.caption(hint, compact: true))
+            if state.showsLevel, isReconnecting {
+                Text(ReconnectHint.caption(compact: true))
                     .font(.system(size: metrics.captionFontSize))
                     .foregroundStyle(theme.caption)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)   // same exception as the timer: "No system audio" must fit the 64 pt column
                     .frame(height: metrics.barMaxHeight, alignment: .leading)
             } else if state.showsLevel {
                 CompactLevelBars(level: level, metrics: metrics, theme: theme, animated: !flags.reduceMotion)
@@ -137,14 +136,8 @@ struct CompactRecorderView: View {
         } else {
             content
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilityText)
+                .accessibilityLabel(state.accessibilityLabel)
         }
-    }
-
-    /// The state label plus the full hint text, so VoiceOver reads what the compact caption shows.
-    private var accessibilityText: String {
-        guard state.showsLevel, let hint else { return state.accessibilityLabel }
-        return state.accessibilityLabel + ". " + ReconnectHint.caption(hint, compact: false)
     }
 
     private func stateDot(appearance: CompactAppearance, theme: CompactTheme) -> some View {

@@ -297,8 +297,8 @@ struct MeetingListView: View {
     private var recordingPanel: some View {
         VStack(spacing: 4) {
             recordingControl
-            if appDelegate.phase == .recording, let hint = appDelegate.sourceHint {
-                Text(ReconnectHint.caption(hint, compact: false))
+            if appDelegate.phase == .recording, appDelegate.isReconnectingAudio {
+                Text(ReconnectHint.caption(compact: false))
                     .font(.caption)
                     .foregroundStyle(theme.color(.caption))
             }

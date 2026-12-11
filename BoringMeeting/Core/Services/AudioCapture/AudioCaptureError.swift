@@ -11,7 +11,6 @@ enum AudioCaptureError: LocalizedError {
     // MARK: - Device Errors
     
     case noMicrophoneFound
-    case noAudioSources
     case noDisplayFound
     case microphoneDisconnected
     case invalidAudioFormat
@@ -49,9 +48,6 @@ enum AudioCaptureError: LocalizedError {
         // Devices
         case .noMicrophoneFound:
             return "No microphone found.\n\nPlease connect a microphone or check your audio settings."
-            
-        case .noAudioSources:
-            return "No audio to record.\n\nNo microphone was found and system audio could not be captured."
             
         case .noDisplayFound:
             return "No display found for screen recording.\n\nThis is unusual - please restart the app."
@@ -102,7 +98,7 @@ enum AudioCaptureError: LocalizedError {
         case .screenRecordingPermissionDenied, .microphonePermissionDenied:
             return "Open System Settings and grant the required permission."
             
-        case .noMicrophoneFound, .noAudioSources:
+        case .noMicrophoneFound:
             return "Connect a microphone and try again."
             
         case .diskFull:

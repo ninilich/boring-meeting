@@ -143,38 +143,6 @@ final class GapFillerTests: XCTestCase {
             XCTAssertTrue(c.allSatisfy { $0 > 0 && $0 <= 48_000 })
         }
     }
-
-    // MARK: maxGap parameter (late-source alignment)
-
-    func testExplicitDefaultMaxGapEqualsOmitted() {
-        for t in [101.0, 101.3, 100.7, 100 + GapFiller.maxGap - 1, 100 + GapFiller.maxGap + 1000] {
-            let omitted = GapFiller.decide(firstTime: 100, framesWritten: 0, sampleRate: 48_000, bufferTime: t)
-            let explicit = GapFiller.decide(firstTime: 100, framesWritten: 0, sampleRate: 48_000, bufferTime: t, maxGap: GapFiller.maxGap)
-            XCTAssertEqual(omitted, explicit, "t=\(t)")
-        }
-    }
-
-    func testGapBeyondDefaultIsWriteButFilledWithLargerMaxGap() {
-        let gap = GapFiller.maxGap + 60 // 11 min with the default
-        XCTAssertEqual(decide(first: 0, frames: 0, at: gap), .write)
-        let d = GapFiller.decide(firstTime: 0, framesWritten: 0, sampleRate: rate, bufferTime: gap, maxGap: 24 * 3600)
-        assertInsert(d, about: gap * rate, tol: 4)
-    }
-
-    func testGapBeyondLargerMaxGapIsStillWrite() {
-        let d = GapFiller.decide(firstTime: 0, framesWritten: 0, sampleRate: rate, bufferTime: 7200, maxGap: 3600)
-        XCTAssertEqual(d, .write)
-    }
-
-    func testSmallerMaxGapStopsFillingEarlier() {
-        let d = GapFiller.decide(firstTime: 0, framesWritten: 0, sampleRate: rate, bufferTime: 5, maxGap: 1)
-        XCTAssertEqual(d, .write)
-    }
-
-    func testLargerMaxGapKeepsThresholdAndDuplicateRules() {
-        XCTAssertEqual(GapFiller.decide(firstTime: 0, framesWritten: 48_000, sampleRate: rate, bufferTime: 1.25, maxGap: 86_400), .write)
-        XCTAssertEqual(GapFiller.decide(firstTime: 100, framesWritten: 48_000, sampleRate: rate, bufferTime: 100.7, maxGap: 86_400), .dropDuplicate)
-    }
 }
 
 /// Writer with timestamps. Synthetic buffers, temp dir, injected host times.

@@ -44,22 +44,11 @@ class SystemAudioCapture: NSObject, ObservableObject {
     /// Called with true when a re-attach starts (waiting or starting) and false when it ends
     var onRecoveryChanged: ((Bool) -> Void)?
 
-    /// Called when the stream could not be re-attached (the only failure path after a successful start).
-    /// `permanent` is true when the last SCStream error says the user or the system ended capture on purpose
-    /// (`!SystemRestartPolicy.isRestartable(code:)`): the owner must not re-grab the screen.
-    var onStreamFailed: ((_ permanent: Bool) -> Void)?
-    /// Last SCStream error code seen (stream stop or failed start); nil when none or not an SCStream error.
-    private var lastStreamErrorCode: Int?
-    /// True while `start()` is in flight (a second call throws instead of building a second stream).
-    private var isStarting = false
+    /// Called when the stream could not be re-attached (the only failure path after a successful start)
+    var onStreamFailed: (() -> Void)?
 
-    /// Callback for captured audio buffers (same interface as MicrophoneCapture). Read on the sample queue,
-    /// replaced on the main actor: lock-protected.
-    var onAudioBuffer: AudioBufferHandler? {
-        get { bufferHandler.handler }
-        set { bufferHandler.handler = newValue }
-    }
-    private let bufferHandler = AudioBufferHandlerBox()
+    /// Callback for captured audio buffers (same interface as MicrophoneCapture)
+    var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
     
     /// System audio format (usually 48kHz stereo)
     private(set) var audioFormat: AVAudioFormat?
@@ -89,54 +78,39 @@ class SystemAudioCapture: NSObject, ObservableObject {
     
     /// Start capturing system audio
     /// System will automatically show Screen Recording permission dialog if needed
-    /// Safe to call again after `stop()`, a give-up or a failed start: it always builds a fresh stream.
-    /// A `stop()` while it is in flight cancels it (the stream it just started is stopped, `CancellationError`).
     func start() async throws {
-        guard !isCapturing, !isStarting else {
+        guard !isCapturing else {
             throw AudioCaptureError.alreadyRecording
         }
-        isStarting = true
-        defer { isStarting = false }
         
         print("🔊 Starting system audio capture...")
-
-        // Forget everything a previous run may have left behind; late completions of it see an older id.
-        cancelTimer()
-        teardownStream()
-        awaitingFirstBuffer = false
-        attemptID += 1
-        let id = attemptID
-        lastStreamErrorCode = nil
-        policy = SystemRestartPolicy()
-        lastReportedRecovering = false
+        
+        // Get shareable content
+        let content: SCShareableContent
+        if #available(macOS 14.0, *) {
+            content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: false
+            )
+        } else {
+            content = try await SCShareableContent.current
+        }
         
         // Get main display
-        let display = try await firstDisplay()
-        guard attemptID == id else { throw CancellationError() }
+        guard let display = content.displays.first else {
+            throw AudioCaptureError.noDisplayFound
+        }
         
         let (newStream, output) = try makeStream(display: display, onFirstBuffer: nil)
 
         // Store references
         self.stream = newStream
         self.streamOutput = output
+        policy = SystemRestartPolicy()
+        lastReportedRecovering = false
         
         // Start streaming
-        do {
-            try await newStream.startCapture()
-        } catch {
-            if stream === newStream { teardownStream() }
-            throw error
-        }
-        guard attemptID == id else {
-            // stop() ran while starting: do not leave this stream running.
-            try? await newStream.stopCapture()
-            if stream === newStream {
-                streamOutput?.onAudioBuffer = nil
-                stream = nil
-                streamOutput = nil
-            }
-            throw CancellationError()
-        }
+        try await newStream.startCapture()
         
         isCapturing = true
         
@@ -223,9 +197,8 @@ class SystemAudioCapture: NSObject, ObservableObject {
         // Create output handler
         let output = SystemAudioStreamOutput()
         output.onFirstBuffer = onFirstBuffer
-        let box = bufferHandler
-        output.onAudioBuffer = { buffer, time in
-            box.handler?(buffer, time)
+        output.onAudioBuffer = { [weak self] buffer, time in
+            self?.onAudioBuffer?(buffer, time)
         }
         
         // Add audio output
@@ -263,7 +236,6 @@ class SystemAudioCapture: NSObject, ObservableObject {
         guard isCapturing, let current = stream, current === stoppedStream else { return }
         let nsError = error as NSError
         let code: Int? = nsError.domain == SCStreamErrorDomain ? nsError.code : nil
-        lastStreamErrorCode = code
         print("⚠️ System audio stream stopped: \(nsError.domain) \(nsError.code)")
         // The stream of a running attempt died before it was verified: that attempt failed (backoff or give up).
         if case .starting = policy.state {
@@ -298,7 +270,7 @@ class SystemAudioCapture: NSObject, ObservableObject {
             audioFormat = nil
             isCapturing = false
             // The owner reads the moment the source went away while the recovery flag is still set.
-            onStreamFailed?(!SystemRestartPolicy.isRestartable(code: lastStreamErrorCode))
+            onStreamFailed?()
             notifyRecoveryIfChanged()
             return
         }
@@ -400,8 +372,6 @@ class SystemAudioCapture: NSObject, ObservableObject {
                     _ = self.policy.startFinished(success: false, now: self.now)
                     return
                 }
-                let nsError = error as NSError
-                if nsError.domain == SCStreamErrorDomain { self.lastStreamErrorCode = nsError.code }
                 print("⚠️ System audio restart attempt failed: \(error.localizedDescription)")
                 self.finishAttempt(success: false)
             }
@@ -424,11 +394,6 @@ class SystemAudioCapture: NSObject, ObservableObject {
             attemptID += 1
             awaitingFirstBuffer = false
             teardownStream()
-            // The user or the system ended capture on purpose (declined, stopped sharing): no further attempts
-            if !SystemRestartPolicy.isRestartable(code: lastStreamErrorCode) {
-                apply(policy.streamStopped(code: lastStreamErrorCode, now: now))
-                return
-            }
         }
         apply(policy.startFinished(success: success, now: now))
     }
@@ -438,12 +403,7 @@ class SystemAudioCapture: NSObject, ObservableObject {
 
 private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
     
-    /// Set on the main actor, read on the sample queue: lock-protected.
-    var onAudioBuffer: AudioBufferHandler? {
-        get { bufferHandler.handler }
-        set { bufferHandler.handler = newValue }
-    }
-    private let bufferHandler = AudioBufferHandlerBox()
+    var onAudioBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
     /// One-shot, fired for the first delivered buffer (a single hop to the main actor, nothing per buffer).
     var onFirstBuffer: (() -> Void)?
     /// Only touched on the serial sample queue.
@@ -481,7 +441,7 @@ private class SystemAudioStreamOutput: NSObject, SCStreamOutput {
         if !clockUsable { presentationSeconds = nil }
         let audioTime = SystemAudioCapture.audioTime(presentationSeconds: presentationSeconds)
 
-        bufferHandler.handler?(pcmBuffer, audioTime)
+        onAudioBuffer?(pcmBuffer, audioTime)
 
         if !firstBufferDone {
             firstBufferDone = true

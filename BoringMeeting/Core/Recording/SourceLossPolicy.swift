@@ -6,9 +6,7 @@ nonisolated enum CaptureSource: Hashable, Comparable {
 
 /// Sources that went away and the moment (seconds since the recording started) the first one did.
 nonisolated struct SourceLoss: Equatable {
-    /// Sources that were ever attached and are gone. A single source when only one was ever attached (e.g. system-only start).
     let sources: Set<CaptureSource>
-    /// For the all-lost stop: the moment the last source went away (not the stop moment, which is the grace period later).
     let atElapsed: TimeInterval
 
     /// Two losses that reached the manager close together: one stop names all sources, at the earlier moment.
@@ -29,9 +27,7 @@ nonisolated enum StopReason: Equatable {
     case systemSleep(atElapsed: TimeInterval)
 }
 
-/// There is no "continue" outcome and no restart action: whatever reaches the policy as an issue stops the recording.
-/// The manager only reports a write error, sleep (by the owner) and the all-lost stop (no source left for the grace
-/// period); losing one source is not reported.
+/// There is no "continue" outcome and no restart action: any loss that reaches the policy stops the recording.
 nonisolated enum LossDecision: Equatable {
     case ignore
     case stop(StopReason)
@@ -42,8 +38,7 @@ nonisolated enum SourceLossPolicy {
     static let writeErrorMessage = "Recording was stopped because audio could not be written to disk. Your storage may be full or the file system is unavailable."
 
     /// phase != .recording -> ignore; writeError -> stop(.writeError); willSleep -> stop(.systemSleep);
-    /// sourcesLost: restricted to `captured`, empty -> ignore, otherwise stop(.sourcesLost).
-    /// Fatal are only a write error, sleep and the all-lost stop; one lost source never reaches this function.
+    /// sourcesLost: restricted to `captured`, empty -> ignore, otherwise stop(.sourcesLost). Any loss is fatal.
     static func decide(issue: CaptureIssue, phase: RecordingPhase, captured: Set<CaptureSource>) -> LossDecision {
         guard phase == .recording else { return .ignore }
         switch issue {
@@ -77,8 +72,6 @@ nonisolated enum SourceLossPolicy {
 
     /// "Recording stopped: the microphone was lost at 12:34. What was recorded is saved. Start a new recording to continue."
     /// system: "...: system audio was lost at ..."; both: "...: the microphone and system audio were lost at ..."
-    /// The both-sources wording is the normal one for the all-lost stop; the single-source wording applies when only
-    /// one source was ever attached.
     /// `atElapsed` is the moment the source went away, not the stop moment.
     static func stopMessage(for loss: SourceLoss, saved: Bool) -> String {
         let what: String

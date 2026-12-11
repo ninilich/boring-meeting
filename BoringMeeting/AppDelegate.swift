@@ -37,8 +37,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
     @Published var recordingInterruptedMessage = ""
     /// Why the running recording is being stopped by the app itself (not by the user); shown after the save
     private var pendingStopReason: StopReason?
-    /// Mirror of `AudioCaptureManager.sourceHint` for the views (nil unless recording and something is off).
-    @Published private(set) var sourceHint: SourceHint?
+    /// Mirror of `AudioCaptureManager.isReconnecting` for the views (shown only while recording).
+    @Published private(set) var isReconnectingAudio = false
 
     /// Single source of truth for the recording lifecycle; `isRecording` and
     /// `isFinalizingRecording` are mirrors for the views.
@@ -143,10 +143,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             }
         }
         
-        audioCaptureManager?.$sourceHint
+        audioCaptureManager?.$isReconnecting
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] in self?.sourceHint = $0 }
+            .sink { [weak self] in self?.isReconnectingAudio = $0 }
             .store(in: &cancellables)
 
         // Create menu bar icon based on persisted setting
@@ -461,15 +461,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             $recordingDuration.map { _ in () }.eraseToAnyPublisher(),
             $showRecordingInterruptedAlert.map { _ in () }.eraseToAnyPublisher(),
             $recordingInterruptedMessage.map { _ in () }.eraseToAnyPublisher(),
-            $sourceHint.map { _ in () }.eraseToAnyPublisher()
+            $isReconnectingAudio.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] in
             guard let self else { return }
             self.compactPanel?.setState(self.currentCompactState())
-            self.compactPanel?.setHint(self.sourceHint)
+            self.compactPanel?.setReconnecting(self.isReconnectingAudio)
         }
-        panel.setHint(sourceHint)
+        panel.setReconnecting(isReconnectingAudio)
         return panel
     }
 
@@ -833,7 +833,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         }
 
         // A loss reported before the phase became `.recording` was held back; handle it now (it clears itself:
-        // the first handling stops the recording; the manager reports only a write error or the all-lost stop, once).
+        // the first handling stops the recording, and the capture manager reports each loss only once).
         if let earlyIssue { handleCaptureIssue(earlyIssue) }
     }
 
@@ -927,24 +927,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
         notifyForcedStopIfNeeded(reason, saved: saved)
     }
 
-    /// Duration stored with the meeting. For the all-lost forced stop it is the moment the last source went away
-    /// (the same time the stop message names): the grace period after that holds no audio. Other stops use the wall clock.
-    private func savedDuration() -> TimeInterval {
-        SavedDuration.forStop(reason: pendingStopReason, wallClock: recordingDuration)
-    }
-
     /// Returns false when the recording could not be saved.
     @discardableResult
     private func handleStopResult(_ result: RecordingStopResult) -> Bool {
         switch result {
         case .saved(let url):
-            saveMeeting(audioURL: url, duration: savedDuration())
+            saveMeeting(audioURL: url, duration: recordingDuration)
             print("✅ Recording saved successfully")
             // A forced stop already posted its own notification
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             return true
         case .savedMicOnlyAfterMixFailure(let url):
-            saveMeeting(audioURL: url, duration: savedDuration())
+            saveMeeting(audioURL: url, duration: recordingDuration)
             print("⚠️ Recording saved with microphone track only (mix failed)")
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             presentInfoAlert(
@@ -953,7 +947,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, NSWindowDe
             )
             return true
         case .savedSystemOnlyAfterMixFailure(let url):
-            saveMeeting(audioURL: url, duration: savedDuration())
+            saveMeeting(audioURL: url, duration: recordingDuration)
             print("⚠️ Recording saved with system audio track only (mix failed, microphone track unusable)")
             if pendingStopReason == nil { deliverRecordingCompletedNotification() }
             presentInfoAlert(
