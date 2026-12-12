@@ -38,6 +38,12 @@ nonisolated struct RecordingStartFailure: Equatable {
         pane: nil
     )
 
+    static let noAudioSources = RecordingStartFailure(
+        title: "No audio to record",
+        message: "No microphone was found and system audio could not be captured. Connect a microphone or choose an input device in System Settings > Sound, then try again.",
+        pane: nil
+    )
+
     static let diskFull = RecordingStartFailure(
         title: "Not enough disk space",
         message: "There is not enough free space to start recording. Free up some space and try again.",
@@ -74,6 +80,8 @@ nonisolated struct RecordingStartFailure: Equatable {
             return .screenDenied
         case .noMicrophoneFound?, .microphoneDisconnected?:
             return .noMicrophone
+        case .noAudioSources?:
+            return .noAudioSources
         case .diskFull?:
             return .diskFull
         case .fileCreationFailed(let d)?:

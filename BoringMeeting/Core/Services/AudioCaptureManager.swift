@@ -101,14 +101,23 @@ class AudioCaptureManager: NSObject, ObservableObject {
         recordingFolderURL = folderURL
         
         // Step 2: Create microphone capture and start to get format
-        let mic = MicrophoneCapture()
-        micCapture = mic
-        try mic.start()
-        
-        guard let micFormat = mic.recordingFormat else {
-            throw AudioCaptureError.invalidAudioFormat
+        // No microphone at all is not fatal: system audio alone can still be recorded.
+        var mic: MicrophoneCapture?
+        var micFormat: AVAudioFormat?
+        let candidate = MicrophoneCapture()
+        micCapture = candidate
+        do {
+            try candidate.start()
+            guard let format = candidate.recordingFormat else {
+                throw AudioCaptureError.invalidAudioFormat
+            }
+            mic = candidate
+            micFormat = format
+        } catch AudioCaptureError.noMicrophoneFound {
+            print("📝 No microphone, recording system audio only")
+            micCapture = nil
         }
-        
+
         // Step 3: Try to create system audio capture (system audio is optional)
         let system = SystemAudioCapture()
         systemCapture = system
@@ -124,30 +133,64 @@ class AudioCaptureManager: NSObject, ObservableObject {
             system.stop()
             systemCapture = nil
         }
+        if StartPlan.decide(micAbsent: mic == nil, systemStarted: systemFormat != nil) == .failNoSources {
+            throw AudioCaptureError.noAudioSources
+        }
         try Task.checkCancellation()
-        
-        // Step 4: Create file writers
-        let micFileURL = folderURL.appendingPathComponent("mic.caf")
-        
-        let micWriter = try AudioFileWriter(
-            url: micFileURL,
-            sampleRate: micFormat.sampleRate,
-            channels: micFormat.channelCount
-        )
-        micWriter.onWriteError = { [weak self] error in
-            Task { @MainActor in
-                self?.reportWriteError(error)
+
+        // Step 4: Create file writers (the mic writer only when the mic started)
+        if let mic, let micFormat {
+            let micFileURL = folderURL.appendingPathComponent("mic.caf")
+
+            let micWriter = try AudioFileWriter(
+                url: micFileURL,
+                sampleRate: micFormat.sampleRate,
+                channels: micFormat.channelCount
+            )
+            micWriter.onWriteError = { [weak self] error in
+                Task { @MainActor in
+                    self?.reportWriteError(error)
+                }
+            }
+            // A format we cannot write is a lost microphone (fatal), not a storage problem.
+            micWriter.onFormatRejected = { [weak self] spec in
+                Task { @MainActor in
+                    print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch)")
+                    self?.reportLoss(.microphone, at: Date())
+                }
+            }
+            self.micWriter = micWriter
+            try micWriter.start()
+
+            // Mic audio callbacks
+            let micClock = lastMicBufferAt
+            mic.onAudioBuffer = { [weak self, weak micWriter] buffer, time in
+                micClock.withLock { $0 = Date() }
+                micWriter?.write(buffer, at: time)
+
+                Task { @MainActor in
+                    self?.inputLevel = mic.inputLevel
+                }
+            }
+
+            mic.onConfigurationChanged = { [weak self] in
+                self?.lastMicBufferAt.withLock { $0 = Date() }
+                self?.micLostAt = nil
+            }
+
+            // Re-attach gave up: the existing stop path takes over.
+            mic.onEngineFailed = { [weak self] in
+                guard let self else { return }
+                let lostAt = self.micLostAt ?? Date()
+                self.setMicRecovering(false)
+                self.reportLoss(.microphone, at: lostAt)
+                self.micLostAt = nil
+            }
+
+            mic.onRecoveryChanged = { [weak self] recovering in
+                self?.setMicRecovering(recovering)
             }
         }
-        // A format we cannot write is a lost microphone (fatal), not a storage problem.
-        micWriter.onFormatRejected = { [weak self] spec in
-            Task { @MainActor in
-                print("❌ Mic format rejected (\(spec.sampleRate)Hz, \(spec.channels)ch)")
-                self?.reportLoss(.microphone, at: Date())
-            }
-        }
-        self.micWriter = micWriter
-        try micWriter.start()
 
         // Only create system writer if system audio is available
         if let systemFormat = systemFormat {
@@ -166,36 +209,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             try systemWriter.start()
         }
         
-        // Step 6: Setup audio callbacks
-        let micClock = lastMicBufferAt
-        mic.onAudioBuffer = { [weak self, weak micWriter] buffer, time in
-            micClock.withLock { $0 = Date() }
-            micWriter?.write(buffer, at: time)
-
-            Task { @MainActor in
-                self?.inputLevel = mic.inputLevel
-            }
-        }
-
-        mic.onConfigurationChanged = { [weak self] in
-            self?.lastMicBufferAt.withLock { $0 = Date() }
-            self?.micLostAt = nil
-        }
-
-        // Re-attach gave up: the existing stop path takes over.
-        mic.onEngineFailed = { [weak self] in
-            guard let self else { return }
-            let lostAt = self.micLostAt ?? Date()
-            self.setMicRecovering(false)
-            self.reportLoss(.microphone, at: lostAt)
-            self.micLostAt = nil
-        }
-
-        mic.onRecoveryChanged = { [weak self] recovering in
-            self?.setMicRecovering(recovering)
-        }
-        
-        // Setup system audio callback only if available
+        // Step 6: Setup system audio callback only if available
         if let system = systemCapture {
             let systemClock = lastSystemBufferAt
             system.onAudioBuffer = { [weak systemWriter] buffer, time in
@@ -217,7 +231,7 @@ class AudioCaptureManager: NSObject, ObservableObject {
             }
         }
 
-        configureSourceHealthMonitoring(systemAvailable: systemCapture != nil)
+        configureSourceHealthMonitoring(micAvailable: mic != nil, systemAvailable: systemCapture != nil)
         
         // Step 7: Start duration timer
         startDurationTimer()
@@ -304,10 +318,14 @@ class AudioCaptureManager: NSObject, ObservableObject {
         let systemURL = folderURL.appendingPathComponent("system.caf")
         let fm = FileManager.default
         let micBytes = ((try? fm.attributesOfItem(atPath: micURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        let systemExists = fm.fileExists(atPath: systemURL.path)
         let systemBytes = ((try? fm.attributesOfItem(atPath: systemURL.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        
-        if systemExists {
+        let plan = StopTrackPlan.decide(
+            micFileExists: fm.fileExists(atPath: micURL.path),
+            systemFileExists: fm.fileExists(atPath: systemURL.path)
+        )
+
+        switch plan {
+        case .mix:
             let mixedURL = folderURL.appendingPathComponent("mixed.caf")
             var mixSucceeded = false
             do {
@@ -331,12 +349,20 @@ class AudioCaptureManager: NSObject, ObservableObject {
             case .useSystemOnly: return .savedSystemOnlyAfterMixFailure(systemURL)
             case .fail: return .failed
             }
-        } else {
+        case .micOnly:
             // Only microphone recorded - return mic.caf
             print("📝 Using microphone recording only (no system audio)")
             recordingFolderURL = nil
-            // Kept as before: even a very short mic-only recording is saved; only a missing file fails.
-            return fm.fileExists(atPath: micURL.path) ? .saved(micURL) : .failed
+            // Kept as before: even a very short mic-only recording is saved.
+            return .saved(micURL)
+        case .systemOnly:
+            // No microphone was available: nothing to mix, return system.caf
+            print("📝 Using system audio recording only (no microphone)")
+            recordingFolderURL = nil
+            return .saved(systemURL)
+        case .none:
+            recordingFolderURL = nil
+            return .failed
         }
     }
     
@@ -371,11 +397,11 @@ class AudioCaptureManager: NSObject, ObservableObject {
         }
     }
 
-    private func configureSourceHealthMonitoring(systemAvailable: Bool) {
+    private func configureSourceHealthMonitoring(micAvailable: Bool, systemAvailable: Bool) {
         monitorSystemSource = systemAvailable
 
         let now = Date()
-        lastMicBufferAt.withLock { $0 = now }
+        lastMicBufferAt.withLock { $0 = micAvailable ? now : nil }
         lastSystemBufferAt.withLock { $0 = systemAvailable ? now : nil }
 
         sourceHealthTimer?.invalidate()
