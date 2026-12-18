@@ -48,15 +48,6 @@ class AudioMixer {
 
         let micDurationSeconds = Double(micFile.length) / micFile.fileFormat.sampleRate
         let systemDurationSeconds = Double(systemFile.length) / systemFile.fileFormat.sampleRate
-        let shorterDuration = min(micDurationSeconds, systemDurationSeconds)
-        let longerDuration = max(micDurationSeconds, systemDurationSeconds)
-        let durationRatio = shorterDuration > 0 ? (longerDuration / shorterDuration) : 1
-
-        let shouldClampToShorterDuration = durationRatio > 1.2
-
-        if shouldClampToShorterDuration {
-            print("⚠️ Source duration mismatch detected (mic: \(String(format: "%.1f", micDurationSeconds))s, system: \(String(format: "%.1f", systemDurationSeconds))s). Clamping mix to shorter source.")
-        }
 
         diagnosticLog("Input files:")
         diagnosticLog("- mic fileFormat: \(describe(format: micFile.fileFormat))")
@@ -108,124 +99,126 @@ class AudioMixer {
         )
         let micToTargetRatio = targetFormat.sampleRate / micFile.processingFormat.sampleRate
 
-        let maxOutputFrames: AVAudioFrameCount?
-        if shouldClampToShorterDuration {
-            maxOutputFrames = AVAudioFrameCount((shorterDuration * targetFormat.sampleRate).rounded())
-        } else {
-            maxOutputFrames = nil
-        }
+        // M1: the mix is as long as the longer track; the shorter one (either side) is padded with silence.
+        let expectedFrames = MixPlan.outputFrames(
+            micFrames: micFile.length,
+            micRate: micFile.processingFormat.sampleRate,
+            systemFrames: systemFile.length,
+            systemRate: systemFile.processingFormat.sampleRate,
+            targetRate: targetFormat.sampleRate
+        )
 
         diagnosticLog("Target format: \(describe(format: targetFormat))")
         diagnosticLog("micInputBufferSize=\(micInputBufferSize), systemBufferSize=\(bufferSize), micToTargetRatio=\(String(format: "%.6f", micToTargetRatio))")
-        if let maxOutputFrames {
-            diagnosticLog("Clamp enabled: maxOutputFrames=\(maxOutputFrames), maxDuration=\(String(format: "%.3f", Double(maxOutputFrames) / targetFormat.sampleRate))s")
-        }
+        diagnosticLog("Expected mix length: \(expectedFrames) frames")
         
         var totalFrames: AVAudioFrameCount = 0
-        var isProcessing = true
+        var micExhausted = false
+        var systemExhausted = false
         var iteration = 0
-        
-        while isProcessing {
+
+        while !(micExhausted && systemExhausted) {
             iteration += 1
-            // Read from mic file
-            guard let micBuffer = AVAudioPCMBuffer(
-                pcmFormat: micFile.processingFormat,
-                frameCapacity: micInputBufferSize
-            ) else { break }
-            
-            do {
-                try micFile.read(into: micBuffer)
-            } catch {
-                // End of file
-                isProcessing = false
-                break
-            }
-            
-            if micBuffer.frameLength == 0 {
-                isProcessing = false
-                break
-            }
-            
-            // Convert mic to target format (resample + mono->stereo)
-            let convertedCapacity = max(
-                AVAudioFrameCount(Double(micBuffer.frameLength) * micToTargetRatio) + 1,
-                bufferSize
-            )
 
-            guard let convertedMicBuffer = AVAudioPCMBuffer(
-                pcmFormat: targetFormat,
-                frameCapacity: convertedCapacity
-            ) else { break }
-            
-            var error: NSError?
-            nonisolated(unsafe) var inputProvided = false
+            // Mic chunk converted to the target format (empty once the mic file is exhausted)
+            var convertedMicBuffer: AVAudioPCMBuffer?
+            if !micExhausted {
+                guard let micBuffer = AVAudioPCMBuffer(
+                    pcmFormat: micFile.processingFormat,
+                    frameCapacity: micInputBufferSize
+                ) else { break }
 
-            let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
-                if inputProvided {
-                    outStatus.pointee = .noDataNow
-                    return nil
+                do {
+                    try micFile.read(into: micBuffer)
+                } catch {
+                    micBuffer.frameLength = 0
                 }
 
-                inputProvided = true
-                outStatus.pointee = .haveData
-                return micBuffer
-            }
-            
-            let conversionStatus = micConverter.convert(
-                to: convertedMicBuffer,
-                error: &error,
-                withInputFrom: inputBlock
-            )
+                if micBuffer.frameLength == 0 {
+                    micExhausted = true
+                } else {
+                    // Convert mic to target format (resample + mono->stereo)
+                    let convertedCapacity = max(
+                        AVAudioFrameCount(Double(micBuffer.frameLength) * micToTargetRatio) + 1,
+                        bufferSize
+                    )
 
-            if conversionStatus == .error || error != nil {
-                throw AudioCaptureError.writeError(
-                    "Mic conversion failed: \(error?.localizedDescription ?? "unknown error")"
-                )
+                    guard let converted = AVAudioPCMBuffer(
+                        pcmFormat: targetFormat,
+                        frameCapacity: convertedCapacity
+                    ) else { break }
+
+                    var error: NSError?
+                    nonisolated(unsafe) var inputProvided = false
+
+                    let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
+                        if inputProvided {
+                            outStatus.pointee = .noDataNow
+                            return nil
+                        }
+
+                        inputProvided = true
+                        outStatus.pointee = .haveData
+                        return micBuffer
+                    }
+
+                    let conversionStatus = micConverter.convert(
+                        to: converted,
+                        error: &error,
+                        withInputFrom: inputBlock
+                    )
+
+                    if conversionStatus == .error || error != nil {
+                        throw AudioCaptureError.writeError(
+                            "Mic conversion failed: \(error?.localizedDescription ?? "unknown error")"
+                        )
+                    }
+                    convertedMicBuffer = converted
+                }
             }
 
-            if convertedMicBuffer.frameLength == 0 {
-                isProcessing = false
-                break
-            }
-            
-            // Read from system file
-            guard let systemBuffer = AVAudioPCMBuffer(
-                pcmFormat: systemFile.processingFormat,
-                frameCapacity: bufferSize
-            ) else { break }
-            
-            try? systemFile.read(into: systemBuffer)
+            // System chunk: as long as the mic chunk while the mic lasts, otherwise a fixed block
+            let micChunkFrames = convertedMicBuffer?.frameLength ?? 0
+            var systemBuffer: AVAudioPCMBuffer?
+            if !systemExhausted {
+                let wanted = max(bufferSize, micChunkFrames)
+                guard let buffer = AVAudioPCMBuffer(
+                    pcmFormat: systemFile.processingFormat,
+                    frameCapacity: wanted
+                ) else { break }
 
-            // System file might be shorter or at EOF; pad with silence to mic chunk length
-            if systemBuffer.frameLength < convertedMicBuffer.frameLength {
-                padBufferWithSilence(
-                    systemBuffer,
-                    targetFrameLength: convertedMicBuffer.frameLength
-                )
+                try? systemFile.read(into: buffer, frameCount: micChunkFrames > 0 ? micChunkFrames : bufferSize)
+                if buffer.frameLength == 0 {
+                    systemExhausted = true
+                } else {
+                    systemBuffer = buffer
+                }
             }
-            
-            // Mix buffers
+
+            let micPart = convertedMicBuffer ?? Self.silentBuffer(format: targetFormat, frames: 0)
+            guard let micPart, micPart.frameLength > 0 || systemBuffer != nil else { continue }
+            let systemPart = systemBuffer ?? Self.silentBuffer(format: systemFile.processingFormat, frames: 0)
+            guard let systemPart else { break }
+
+            // Mix buffers (the shorter side is read as silence)
             let mixedBuffer = mixBuffers(
-                mic: convertedMicBuffer,
-                system: systemBuffer,
+                mic: micPart,
+                system: systemPart,
                 micGain: micGain,
                 systemGain: systemGain
             )
-            
+
+            guard mixedBuffer.frameLength > 0 else { continue }
+
             // Write to output
             try outputFile.write(from: mixedBuffer)
             totalFrames += mixedBuffer.frameLength
 
             if shouldEmitIterationDiagnostics(iteration: iteration) {
                 diagnosticLog(
-                    "iter=\(iteration) micIn=\(micBuffer.frameLength) micOut=\(convertedMicBuffer.frameLength) " +
-                    "sys=\(systemBuffer.frameLength) mixed=\(mixedBuffer.frameLength) total=\(totalFrames)"
+                    "iter=\(iteration) micOut=\(micPart.frameLength) " +
+                    "sys=\(systemPart.frameLength) mixed=\(mixedBuffer.frameLength) total=\(totalFrames)"
                 )
-            }
-
-            if let maxOutputFrames, totalFrames >= maxOutputFrames {
-                isProcessing = false
-                diagnosticLog("Stopped by clamp at totalFrames=\(totalFrames)")
             }
         }
         
@@ -255,6 +248,7 @@ class AudioMixer {
         mixedBuffer.frameLength = frameLength
         
         let channelCount = Int(mic.format.channelCount)
+        let systemChannels = Int(system.format.channelCount)
         
         guard let micData = mic.floatChannelData,
               let systemData = system.floatChannelData,
@@ -267,7 +261,7 @@ class AudioMixer {
         
         for channel in 0..<channelCount {
             let micSamples = micData[channel]
-            let systemSamples = systemData[channel]
+            let systemSamples = systemData[min(channel, systemChannels - 1)]
             let mixedSamples = mixedData[channel]
             
             for frame in 0..<Int(frameLength) {
@@ -280,25 +274,10 @@ class AudioMixer {
         return mixedBuffer
     }
 
-    private nonisolated static func padBufferWithSilence(
-        _ buffer: AVAudioPCMBuffer,
-        targetFrameLength: AVAudioFrameCount
-    ) {
-        guard targetFrameLength <= buffer.frameCapacity else { return }
-        guard let channels = buffer.floatChannelData else { return }
-
-        let currentFrames = Int(buffer.frameLength)
-        let targetFrames = Int(targetFrameLength)
-        if targetFrames <= currentFrames { return }
-
-        let framesToZero = targetFrames - currentFrames
-        let channelCount = Int(buffer.format.channelCount)
-
-        for channel in 0..<channelCount {
-            channels[channel].advanced(by: currentFrames).initialize(repeating: 0, count: framesToZero)
-        }
-
-        buffer.frameLength = targetFrameLength
+    private nonisolated static func silentBuffer(format: AVAudioFormat, frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(frames, 1)) else { return nil }
+        buffer.frameLength = frames
+        return buffer
     }
 
     private nonisolated static func describe(format: AVAudioFormat) -> String {

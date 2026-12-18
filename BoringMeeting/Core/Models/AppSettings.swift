@@ -36,6 +36,7 @@ class AppSettings: ObservableObject {
         static let defaultTranscriptionModelID = "defaultTranscriptionModelID"
         static let transcriptionLanguage = "transcriptionLanguage"
         static let unloadModelAfterTranscription = "unloadModelAfterTranscription"
+        static let warnRecordingDuringTranscription = "warnRecordingDuringTranscription"
         static let transcriptionsCompleted = "transcriptionsCompleted"
         static let reviewPromptsEnabled = "reviewPromptsEnabled"
         static let visibleLanguageIDs = "visibleLanguageIDs"
@@ -46,6 +47,8 @@ class AppSettings: ObservableObject {
         static let suppressedWhatsNewVersion = "suppressedWhatsNewVersion"
         static let lastSeenWhatsNewVersion = "lastSeenWhatsNewVersion"
         static let hideMenuBarIcon = "hideMenuBarIcon"
+        static let compactScale = "compactScale"
+        static let autoCompactOnRecordingStart = "autoCompactOnRecordingStart"
         static let cliAPIEnabled = "cliAPIEnabled"
         static let cliAPIPort = "cliAPIPort"
         static let transcriptionSpeedSamples = "transcriptionSpeedSamples"
@@ -207,6 +210,13 @@ class AppSettings: ObservableObject {
         }
     }
 
+    /// If enabled, warns before starting a recording while a transcription is running
+    @Published var warnRecordingDuringTranscription: Bool {
+        didSet {
+            defaults.set(warnRecordingDuringTranscription, forKey: Keys.warnRecordingDuringTranscription)
+        }
+    }
+
     /// Total number of successfully completed transcriptions
     @Published var transcriptionsCompleted: Int {
         didSet {
@@ -281,6 +291,22 @@ class AppSettings: ObservableObject {
         }
     }
 
+    /// Size of the compact floating recorder (1.0...3.0 in steps of 0.25). Always sanitized.
+    @Published var compactScale: Double {
+        didSet {
+            let clean = CompactScale.sanitized(compactScale)
+            if clean != compactScale { compactScale = clean; return }
+            defaults.set(compactScale, forKey: Keys.compactScale)
+        }
+    }
+
+    /// Whether starting a recording switches to compact mode automatically. Off by default.
+    @Published var autoCompactOnRecordingStart: Bool {
+        didSet {
+            defaults.set(autoCompactOnRecordingStart, forKey: Keys.autoCompactOnRecordingStart)
+        }
+    }
+
     /// Whether the local CLI HTTP API server is enabled
     @Published var cliAPIEnabled: Bool {
         didSet {
@@ -343,6 +369,7 @@ class AppSettings: ObservableObject {
         }
 
         self.unloadModelAfterTranscription = defaults.object(forKey: Keys.unloadModelAfterTranscription) as? Bool ?? false
+        self.warnRecordingDuringTranscription = defaults.object(forKey: Keys.warnRecordingDuringTranscription) as? Bool ?? true
 
         self.transcriptionsCompleted = defaults.integer(forKey: Keys.transcriptionsCompleted)
         self.reviewPromptsEnabled = defaults.object(forKey: Keys.reviewPromptsEnabled) as? Bool ?? true
@@ -360,6 +387,8 @@ class AppSettings: ObservableObject {
         self.suppressedWhatsNewVersion = defaults.string(forKey: Keys.suppressedWhatsNewVersion) ?? ""
         self.lastSeenWhatsNewVersion = defaults.string(forKey: Keys.lastSeenWhatsNewVersion) ?? ""
         self.hideMenuBarIcon = defaults.object(forKey: Keys.hideMenuBarIcon) as? Bool ?? false
+        self.compactScale = CompactScale.sanitized(defaults.object(forKey: Keys.compactScale) as? Double ?? CompactScale.defaultValue)
+        self.autoCompactOnRecordingStart = defaults.object(forKey: Keys.autoCompactOnRecordingStart) as? Bool ?? false
         self.cliAPIEnabled = defaults.object(forKey: Keys.cliAPIEnabled) as? Bool ?? false
         self.cliAPIPort = defaults.object(forKey: Keys.cliAPIPort) as? Int ?? 49484
         self.autoDeleteAfterDays = defaults.object(forKey: Keys.autoDeleteAfterDays) as? Int ?? 0

@@ -1,6 +1,70 @@
 import SwiftUI
+import Combine
 import SwiftData
 import StoreKit
+
+/// Applies the system sidebar search (controls at the bottom) or nothing (controls at the top, own field is used).
+private struct SidebarSearchModifier: ViewModifier {
+    let useSystemSearch: Bool
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if useSystemSearch {
+            content
+                .searchable(text: $text, placement: .sidebar, prompt: "Search recordings")
+                .searchFocused(isFocused)
+        } else {
+            content
+                .background {
+                    // The system field provides Cmd-F itself; with the own field we wire it explicitly.
+                    Button("Search Recordings") { isFocused.wrappedValue = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        }
+    }
+}
+
+/// Plain rounded search field styled with the shared surface fill.
+private struct SidebarSearchField: View {
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("", text: $text, prompt: Text("Search recordings"))
+                .textFieldStyle(.plain)
+                .focused(isFocused)
+                .accessibilityLabel("Search recordings")
+                .onKeyPress(.escape, phases: .down) { _ in
+                    text = ""
+                    isFocused.wrappedValue = false
+                    return .handled
+                }
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .contentShape(Rectangle())
+        .onTapGesture { isFocused.wrappedValue = true }
+        .bmSurface(.chromeBlock)
+    }
+}
 
 /// Main view showing list of all recorded meetings
 struct MeetingListView: View {
@@ -21,12 +85,27 @@ struct MeetingListView: View {
     @EnvironmentObject private var modelManager: AIModelManager
     @State private var batchModelID = AppSettings.shared.defaultTranscriptionModelID
     @Environment(\.requestReview) private var requestReview
+    @State private var searchText = ""
+    /// Debounced, normalized query actually applied to the list (nil = no filter).
+    @State private var appliedQuery: String?
+    /// IDs matching `appliedQuery`; nil when no filter is active.
+    @State private var matchingIDs: Set<UUID>?
+    @FocusState private var isSearchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorContrast
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: colorContrast == .increased) }
 
     var body: some View {
         NavigationSplitView {
             // Sidebar - List of recordings
             sidebarContent
                 .navigationSplitViewColumnWidth(min: 280, ideal: 280)
+                .modifier(SidebarSearchModifier(
+                    useSystemSearch: settings.recordingPanelPosition != .top,
+                    text: $searchText,
+                    isFocused: $isSearchFocused
+                ))
         } detail: {
             // Detail view - Selected recording
             if selectedMeetingIDs.count > 1 {
@@ -49,15 +128,20 @@ struct MeetingListView: View {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) { }
             Button("Rename") {
-                if let meeting = meetingToRename, !newName.isEmpty {
-                    renameMeeting(meeting, to: newName)
+                if let meeting = meetingToRename, let title = MeetingTitle.normalized(newName) {
+                    renameMeeting(meeting, to: title)
                 }
             }
+            .disabled(MeetingTitle.normalized(newName) == nil)
             .keyboardShortcut(.defaultAction)
         } message: {
             Text("Enter a new name for this recording")
         }
-        .alert("Recording Stopped", isPresented: $appDelegate.showRecordingInterruptedAlert) {
+        .alert("Recording Stopped", isPresented: Binding(
+            // In compact mode the notice is shown by the panel and, on expand, by AppDelegate's NSAlert.
+            get: { appDelegate.showRecordingInterruptedAlert && appDelegate.compactMode == .full },
+            set: { appDelegate.showRecordingInterruptedAlert = $0 }
+        )) {
             Button("OK", role: .cancel) { }
         } message: {
             Text(appDelegate.recordingInterruptedMessage)
@@ -69,12 +153,12 @@ struct MeetingListView: View {
             requestDelete(ids: selectedMeetingIDs)
         }
         .onKeyPress(.escape, phases: .down) { _ in
-            guard !selectedMeetingIDs.isEmpty else { return .ignored }
+            guard !isSearchFocused, !selectedMeetingIDs.isEmpty else { return .ignored }
             selectedMeetingIDs = []
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "\r\u{0003}"), phases: .down) { _ in
-            guard let meeting = selectedMeeting else { return .ignored }
+            guard !isSearchFocused, let meeting = selectedMeeting else { return .ignored }
             meetingToRename = meeting
             newName = meeting.title
             showRenameAlert = true
@@ -82,6 +166,21 @@ struct MeetingListView: View {
         }
         .onChange(of: meetings.map(\.id)) { _, currentIDs in
             selectedMeetingIDs = selectedMeetingIDs.intersection(Set(currentIDs))
+        }
+        .task(id: searchText) {
+            let query = MeetingListFilter.normalizedQuery(searchText)
+            if query != nil {
+                try? await Task.sleep(for: .milliseconds(200))
+                if Task.isCancelled { return }
+            }
+            appliedQuery = query
+        }
+        .onChange(of: appliedQuery) { recomputeMatches() }
+        .onChange(of: searchSignature) { recomputeMatches() }
+        .onChange(of: visibleMeetings.map(\.id)) { _, ids in
+            selectedMeetingIDs = MeetingListFilter.prunedSelection(
+                selection: selectedMeetingIDs, visibleIDs: Set(ids)
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .requestAppReview)) { _ in
             requestReview()
@@ -96,6 +195,9 @@ struct MeetingListView: View {
                 controlsBlock
                     .padding(.top, 8)
                     .padding(.bottom, 10)
+                sidebarSearchField
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
                 Divider()
                 meetingsList
             } else {
@@ -116,8 +218,24 @@ struct MeetingListView: View {
                 }
                 .help("Open Settings")
             }
+            // Sidebar column toolbar region (top of the sidebar); the gear stays where it was.
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    appDelegate.enterCompactMode()
+                } label: {
+                    Image(systemName: "pip.enter")
+                }
+                .help("Compact Mode (Shift-Cmd-M)")
+                .accessibilityLabel("Enter Compact Mode")
+            }
         }
         .frame(minWidth: 290, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Own search field used when the controls sit at the top (the system sidebar search can only live above them).
+    /// Shares `searchText` / `isSearchFocused` with the system field, so filtering is identical.
+    private var sidebarSearchField: some View {
+        SidebarSearchField(text: $searchText, isFocused: $isSearchFocused)
     }
 
     private var controlsBlock: some View {
@@ -133,30 +251,38 @@ struct MeetingListView: View {
 
     private var meetingsList: some View {
         let queuedIDs = Set(transcriptionManager.batchQueue)
+        let visible = visibleMeetings
+        let visibleByID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = MeetingDayGrouping.group(visible.map { (id: $0.id, date: $0.date) }, calendar: .current, now: Date())
         return Group {
             if meetings.isEmpty {
                 emptyDetailView
+            } else if visible.isEmpty, let appliedQuery {
+                ContentUnavailableView.search(text: appliedQuery)
             } else {
                 ScrollViewReader { proxy in
                     List(selection: $selectedMeetingIDs) {
-                        ForEach(meetings) { meeting in
-                            MeetingRow(meeting: meeting, isQueued: queuedIDs.contains(meeting.id))
-                                .id(meeting.id)
-                                .tag(meeting.id)
-                                .contextMenu {
-                                    contextMenuButtons(for: meeting)
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        requestDelete(ids: [meeting.id])
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
+                        ForEach(groups, id: \.day) { group in
+                            daySeparator(for: group)
+                            ForEach(group.ids.compactMap { visibleByID[$0] }) { meeting in
+                                MeetingRow(meeting: meeting, isQueued: queuedIDs.contains(meeting.id))
+                                    .id(meeting.id)
+                                    .tag(meeting.id)
+                                    .contextMenu {
+                                        contextMenuButtons(for: meeting)
                                     }
-                                }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            requestDelete(ids: [meeting.id])
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                            }
                         }
                     }
                     .listStyle(.sidebar)
-                    .onChange(of: meetings.first?.id) { _, newTopID in
+                    .onChange(of: visible.first?.id) { _, newTopID in
                         guard let newTopID else { return }
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo(newTopID, anchor: .top)
@@ -169,58 +295,40 @@ struct MeetingListView: View {
     }
 
     private var recordingPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            recordingActionButton(title: recordingActionTitle, maxWidth: .infinity)
-
-            if appDelegate.isRecording {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("Recording \(formatDuration(appDelegate.recordingDuration))")
-                        .font(.callout)
-                        .fontWeight(.medium)
-                }
-                .foregroundStyle(.red)
-
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.orange.opacity(0.85))
-
-                    Text("Do not switch microphone, headphones, or audio output during recording — this may stop recording.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.top, 2)
-            } else if appDelegate.isFinalizingRecording {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Finishing recording…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text("Ready to record")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 4) {
+            recordingControl
+            if appDelegate.phase == .recording, appDelegate.isReconnectingAudio {
+                Text(ReconnectHint.caption(compact: false))
+                    .font(.caption)
+                    .foregroundStyle(theme.color(.caption))
             }
         }
-        .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var recordingControl: some View {
+        StartStopControl(
+            state: CompactRecorderState(
+                phase: appDelegate.phase,
+                elapsed: appDelegate.recordingDuration,
+                interruptedMessage: appDelegate.showRecordingInterruptedAlert
+                    ? appDelegate.recordingInterruptedMessage : nil
+            ),
+            elapsed: appDelegate.recordingDuration,
+            isActive: appDelegate.compactMode == .full,
+            levelSource: { [appDelegate] in
+                appDelegate.audioCaptureManager?.$inputLevel.eraseToAnyPublisher()
+                    ?? Empty<Float, Never>(completeImmediately: false).eraseToAnyPublisher()
+            },
+            action: { appDelegate.toggleRecordingFromUI() }
+        )
+        .frame(height: RecordControlLayout.height)
     }
 
     private var permissionsPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(theme.color(.warning))
                 Text("Permissions required")
             }
                 .font(.headline)
@@ -253,92 +361,27 @@ struct MeetingListView: View {
                     appDelegate.refreshPermissionStatus()
                 }
                 .buttonStyle(.bordered)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.color(.caption))
                 .frame(width: 58)
             }
         }
         .padding(12)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.gray.opacity(0.2), lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var idleRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 120/255, green: 220/255, blue: 148/255),
-                     Color(red: 72/255, green: 180/255, blue: 100/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var activeRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 235/255, green: 88/255, blue: 88/255),
-                     Color(red: 195/255, green: 48/255, blue: 48/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var finalizingRecordingGradient: LinearGradient {
-        LinearGradient(
-            colors: [Color(red: 180/255, green: 180/255, blue: 180/255),
-                     Color(red: 140/255, green: 140/255, blue: 140/255)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-
-    private var recordingActionTitle: String {
-        if appDelegate.isFinalizingRecording {
-            return "Finishing Recording..."
-        }
-        return appDelegate.isRecording ? "Stop Recording" : "Start New Recording"
-    }
-
-    private var recordingActionGradient: LinearGradient {
-        if appDelegate.isFinalizingRecording {
-            return finalizingRecordingGradient
-        }
-        return appDelegate.isRecording ? activeRecordingGradient : idleRecordingGradient
-    }
-
-    private var recordingActionIcon: String {
-        if appDelegate.isFinalizingRecording {
-            return "hourglass"
-        }
-        return appDelegate.isRecording ? "stop.fill" : "mic.fill"
-    }
-
-    private func recordingActionButton(title: String, maxWidth: CGFloat?) -> some View {
-        Button {
-            appDelegate.toggleRecordingFromUI()
-        } label: {
-            Label(title, systemImage: recordingActionIcon)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: maxWidth)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(recordingActionGradient)
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(appDelegate.isFinalizingRecording)
-        .opacity(appDelegate.isFinalizingRecording ? 0.9 : 1)
+        .bmSurface(.chromeBlock)
     }
 
     private func permissionRow(title: String, granted: Bool) -> some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
             Spacer()
+            Image(systemName: granted ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(theme.color(granted ? .success : .record))
+                .accessibilityHidden(true)
             Text(granted ? "Granted" : "Missing")
-                .foregroundStyle(granted ? .green : .red)
+                .foregroundStyle(theme.color(.text))
                 .fontWeight(.medium)
         }
         .font(.callout)
+        .accessibilityElement(children: .combine)
     }
     
     // MARK: - Empty States
@@ -349,11 +392,11 @@ struct MeetingListView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(step.color.opacity(0.15))
+                            .fill(stepColor(step).opacity(0.15))
                             .frame(width: 36, height: 36)
                         Image(systemName: step.icon)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(step.color)
+                            .foregroundStyle(stepColor(step))
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(step.title)
@@ -371,9 +414,19 @@ struct MeetingListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private enum Tone { case record, accent, success }
+
+    private func stepColor(_ step: OnboardingStep) -> Color {
+        switch step.tone {
+        case .record: return theme.color(.record)
+        case .accent: return Color.accentColor
+        case .success: return theme.color(.success)
+        }
+    }
+
     private struct OnboardingStep {
         let icon: String
-        let color: Color
+        let tone: Tone
         let title: String
         let description: String
     }
@@ -381,19 +434,19 @@ struct MeetingListView: View {
     private let onboardingSteps: [OnboardingStep] = [
         OnboardingStep(
             icon: "mic.fill",
-            color: .red,
+            tone: .record,
             title: "Record",
             description: "Capture any meeting privately on your Mac"
         ),
         OnboardingStep(
             icon: "waveform",
-            color: .blue,
+            tone: .accent,
             title: "Transcribe",
             description: "Local AI — no data leaves your device"
         ),
         OnboardingStep(
             icon: "doc.text",
-            color: .green,
+            tone: .success,
             title: "Read & Copy",
             description: "Full transcript ready in minutes"
         )
@@ -407,11 +460,11 @@ struct MeetingListView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill(step.color.opacity(0.15))
+                                .fill(stepColor(step).opacity(0.15))
                                 .frame(width: 36, height: 36)
                             Image(systemName: step.icon)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(step.color)
+                                .foregroundStyle(stepColor(step))
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(step.title)
@@ -472,9 +525,17 @@ struct MeetingListView: View {
 
             if !transcriptionManager.batchQueue.isEmpty {
                 VStack(spacing: 10) {
-                    Text("Transcribing \(transcriptionManager.batchCompleted + 1) of \(transcriptionManager.batchTotal)...")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    if transcriptionManager.isCaptureBusy,
+                       let currentID = transcriptionManager.batchQueue.first,
+                       !transcriptionManager.isRunning(for: currentID) {
+                        Text("Waiting for the recording to finish...")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Transcribing \(transcriptionManager.batchCompleted + 1) of \(transcriptionManager.batchTotal)...")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                     if let currentID = transcriptionManager.batchQueue.first {
                         ProgressView(value: transcriptionManager.progress(for: currentID))
                             .progressViewStyle(.linear)
@@ -542,7 +603,13 @@ struct MeetingListView: View {
                             transcriptionManager.enqueueTranscriptions(for: eligibleMeetings, modelID: batchModelID)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!modelManager.isInstalled(batchModelID))
+                        .disabled(!modelManager.isInstalled(batchModelID) || transcriptionManager.isCaptureBusy)
+
+                        if transcriptionManager.isCaptureBusy {
+                            Text("Available after the recording ends.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -647,9 +714,64 @@ struct MeetingListView: View {
         catch { print("⚠️ save failed: \(error.localizedDescription)") }
     }
 
+    // MARK: - Search and grouping
+
+    /// Cheap change detector for title/transcript edits (avoids hashing whole transcripts).
+    private var searchSignature: [SearchSignature] {
+        meetings.map {
+            SearchSignature(
+                id: $0.id,
+                title: $0.title,
+                transcriptCount: $0.transcript.utf8.count,
+                transcriptHead: String($0.transcript.prefix(32)),
+                transcriptTail: String($0.transcript.suffix(32))
+            )
+        }
+    }
+
+    private struct SearchSignature: Hashable {
+        let id: UUID
+        let title: String
+        let transcriptCount: Int
+        let transcriptHead: String
+        let transcriptTail: String
+    }
+
+    private var visibleMeetings: [Meeting] {
+        guard let matchingIDs else { return meetings }
+        return meetings.filter { matchingIDs.contains($0.id) }
+    }
+
+    private func recomputeMatches() {
+        guard let appliedQuery else {
+            matchingIDs = nil
+            return
+        }
+        matchingIDs = Set(MeetingListFilter.apply(meetings, query: appliedQuery).map(\.id))
+    }
+
+    private func daySeparator(for group: MeetingDayGroup) -> some View {
+        HStack(spacing: 6) {
+            Text(MeetingDayGrouping.title(for: group, calendar: .current, now: Date()))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Rectangle()
+                .fill(theme.color(BMRole.separator))
+                .frame(height: 1)
+        }
+        .padding(.top, 4)
+        .selectionDisabled()
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     private func renameMeeting(_ meeting: Meeting, to newName: String) {
+        guard meeting.title != newName else { return }
         meeting.title = newName
         saveContext()
+        recomputeMatches()
     }
     
     private func deleteMeetings(withIDs ids: Set<UUID>) {
@@ -768,4 +890,41 @@ struct MeetingListView: View {
         .environmentObject(appDelegate.aiModelManager)
         .environmentObject(appDelegate.transcriptionManager)
         .frame(width: 900, height: 600)
+}
+
+/// Hosts `StartStopButton`: measures the control width and feeds the level bars only while recording.
+private struct StartStopControl: View {
+    let state: CompactRecorderState
+    let elapsed: TimeInterval
+    /// False while the window is not the active surface (compact mode): no level subscription then.
+    let isActive: Bool
+    let action: () -> Void
+    @StateObject private var levelModel: CompactLevelModel
+
+    /// `levelSource` is resolved when the subscription starts (`Deferred`), so it does not matter when the
+    /// audio capture manager was created. Only the first closure is kept by the `StateObject`.
+    init(state: CompactRecorderState, elapsed: TimeInterval, isActive: Bool,
+         levelSource: @escaping () -> AnyPublisher<Float, Never>, action: @escaping () -> Void) {
+        self.state = state
+        self.elapsed = elapsed
+        self.isActive = isActive
+        self.action = action
+        _levelModel = StateObject(wrappedValue: CompactLevelModel(
+            source: Deferred(createPublisher: levelSource).eraseToAnyPublisher()))
+    }
+
+    private var isRecording: Bool {
+        if case .recording = state { return isActive }
+        return false
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            StartStopButton(state: state, elapsed: elapsed, level: levelModel.level,
+                            controlWidth: geo.size.width, action: action)
+        }
+        .onAppear { levelModel.setActive(isRecording) }
+        .onChange(of: isRecording) { _, active in levelModel.setActive(active) }
+        .onDisappear { levelModel.setActive(false) }
+    }
 }

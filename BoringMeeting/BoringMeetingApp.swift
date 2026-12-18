@@ -11,7 +11,7 @@ struct BoringMeetingApp: App {
     
     var body: some Scene {
         // Main window - shows meeting list
-        WindowGroup {
+        Window("BoringMeeting", id: "main") {
             ContentView()
                 .modelContainer(appDelegate.modelContainer)
                 .environmentObject(appDelegate)
@@ -25,6 +25,12 @@ struct BoringMeetingApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(appDelegate.isRecording)
+            }
+            CommandGroup(after: .toolbar) {
+                Button(appDelegate.compactMode == .compact ? "Exit Compact Mode" : "Enter Compact Mode") {
+                    appDelegate.toggleCompactMode()
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             }
         }
     }

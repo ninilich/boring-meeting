@@ -5,6 +5,16 @@ struct MeetingRow: View {
     let meeting: Meeting
     var isQueued: Bool = false
     @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// `.increased` when the row sits on the accent selection (selected + key window): colored icons turn white.
+    @Environment(\.backgroundProminence) private var backgroundProminence
+
+    private var theme: Theme { Theme(scheme: colorScheme, increaseContrast: contrast == .increased) }
+
+    private func iconColor(_ role: BMRole) -> Color {
+        backgroundProminence == .increased ? .white : theme.color(role)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -42,6 +52,16 @@ struct MeetingRow: View {
         )
         .animation(.easeInOut(duration: 0.15), value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            MeetingAccessibility.rowLabel(
+                title: meeting.title,
+                date: AppSettings.shared.formatDate(meeting.date),
+                duration: meeting.formattedDuration,
+                status: meeting.status,
+                isQueued: isQueued
+            )
+        )
     }
     
     @ViewBuilder
@@ -49,7 +69,7 @@ struct MeetingRow: View {
         switch meeting.status {
         case .completed:
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(iconColor(.success))
                 .help("Transcribed")
                 
         case .inProgress:
@@ -60,18 +80,18 @@ struct MeetingRow: View {
         case .failed:
             if isQueued {
                 Image(systemName: "clock")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(iconColor(.warning))
                     .help("Queued for re-transcription")
             } else {
                 Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(iconColor(.record))
                     .help("Transcription failed")
             }
                 
         case .notStarted:
             if isQueued {
                 Image(systemName: "clock")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(iconColor(.warning))
                     .help("Queued for transcription")
             } else {
                 Image(systemName: "doc.text")

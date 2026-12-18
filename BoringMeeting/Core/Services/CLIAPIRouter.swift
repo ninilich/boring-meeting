@@ -114,6 +114,8 @@ extension CLIAPIServer {
                 try transcriptionManager.startTranscription(for: meeting, modelID: modelID)
             }
             return HTTPResponse(status: 202, body: encode(StatusDTO(status: "transcription_started")))
+        } catch TranscriptionManager.StartError.recordingInProgress {
+            return HTTPResponse(status: 409, body: encode(ErrorDTO(error: "recording_in_progress")))
         } catch {
             return HTTPResponse(status: 400, body: encode(ErrorDTO(error: error.localizedDescription)))
         }
@@ -127,11 +129,11 @@ extension CLIAPIServer {
         struct RenameBody: Decodable { let title: String }
         guard let body,
               let payload = try? JSONDecoder().decode(RenameBody.self, from: body),
-              !payload.title.trimmingCharacters(in: .whitespaces).isEmpty else {
+              let title = MeetingTitle.normalized(payload.title) else {
             return HTTPResponse(status: 400, body: encode(ErrorDTO(error: "title_required")))
         }
 
-        meeting.title = payload.title.trimmingCharacters(in: .whitespaces)
+        meeting.title = title
         try? modelContainer.mainContext.save()
         return HTTPResponse(status: 200, body: encode(meetingDTO(meeting)))
     }
