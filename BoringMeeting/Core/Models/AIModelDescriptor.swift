@@ -1,6 +1,11 @@
 import Foundation
 
 /// Describes one downloadable AI model shown in settings and action sheets.
+enum TranscriptionEngine: Hashable {
+    case whisperKit
+    case parakeet
+}
+
 struct AIModelDescriptor: Identifiable, Hashable {
     let id: String
     let displayName: String
@@ -14,6 +19,7 @@ struct AIModelDescriptor: Identifiable, Hashable {
     let lockedLanguage: String?
     /// Override variant string passed to WhisperKit download/load when it differs from `id` (e.g. a HuggingFace repo variant name that doesn't match the catalog ID). nil means use `id` as-is.
     let whisperKitVariantID: String?
+    let engine: TranscriptionEngine
 
     var subtitle: String {
         let langSuffix = lockedLanguage.map { " • \($0.uppercased()) only" } ?? ""
@@ -22,7 +28,8 @@ struct AIModelDescriptor: Identifiable, Hashable {
 
     init(id: String, displayName: String, sizeLabel: String, memoryLabel: String,
          qualityLabel: String, speedLabel: String, catalogSpeedFactor: Double,
-         lockedLanguage: String? = nil, whisperKitVariantID: String? = nil) {
+         lockedLanguage: String? = nil, whisperKitVariantID: String? = nil,
+         engine: TranscriptionEngine = .whisperKit) {
         self.id = id
         self.displayName = displayName
         self.sizeLabel = sizeLabel
@@ -32,6 +39,7 @@ struct AIModelDescriptor: Identifiable, Hashable {
         self.catalogSpeedFactor = catalogSpeedFactor
         self.lockedLanguage = lockedLanguage
         self.whisperKitVariantID = whisperKitVariantID
+        self.engine = engine
     }
 }
 
@@ -51,5 +59,7 @@ enum AIModelCatalog {
         .init(id: "distil-large-v3", displayName: "distil-large-v3", sizeLabel: "~1.5 GB", memoryLabel: "~5 GB", qualityLabel: "Very high", speedLabel: "~6x", catalogSpeedFactor: 6, lockedLanguage: "en"),
         .init(id: "large-v3_turbo", displayName: "large-v3 turbo", sizeLabel: "~3 GB",  memoryLabel: "~8 GB",  qualityLabel: "Very high", speedLabel: "~1.5x", catalogSpeedFactor: 1.5),
         .init(id: "large-v3",       displayName: "large-v3",       sizeLabel: "3 GB",    memoryLabel: "~10 GB", qualityLabel: "Very high", speedLabel: "~1x",   catalogSpeedFactor: 1),
+        // Parakeet Ultra (NVIDIA Parakeet TDT v3 post-trained by moondream) via FluidAudio: 25 European languages, runs on the Neural Engine
+        .init(id: "parakeet-ultra", displayName: "Parakeet Ultra", sizeLabel: "~630 MB", memoryLabel: "~1 GB", qualityLabel: "Very high", speedLabel: "~100x", catalogSpeedFactor: 100, engine: .parakeet),
     ]
 }

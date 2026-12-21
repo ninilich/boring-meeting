@@ -2,6 +2,15 @@
   "schemaVersion": 1,
   "versions": [
     {
+      "version": "1.1.0",
+      "title": "Parakeet Ultra model",
+      "highlights": [
+        "New transcription model: Parakeet Ultra (NVIDIA Parakeet TDT v3 post-trained by moondream). As accurate as large-v3 turbo or better, many times faster, and runs on the Neural Engine",
+        "Parakeet does not invent phrases on silence the way Whisper models sometimes do",
+        "Supports 25 European languages; download it in Settings → Transcription Models"
+      ]
+    },
+    {
       "version": "1.0.0",
       "title": "Search and safer recording",
       "highlights": [

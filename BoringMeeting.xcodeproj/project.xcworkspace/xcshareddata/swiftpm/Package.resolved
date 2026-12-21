@@ -2,6 +2,15 @@
   "originHash" : "e045a9fbbc6ae19bdb68d9ee0be81b499e143dd2f92f5371d784c56cfdae2a3a",
   "pins" : [
     {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/FluidInference/FluidAudio.git",
+      "state" : {
+        "revision" : "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
+        "version" : "0.18.8"
+      }
+    },
+    {
       "identity" : "heartbeat-tracker",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/maierru/heartbeat-tracker.git",

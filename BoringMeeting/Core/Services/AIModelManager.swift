@@ -53,6 +53,10 @@ final class AIModelManager: ObservableObject {
         transcriptionModels.first { $0.id == modelID }
     }
 
+    func isParakeet(_ modelID: String) -> Bool {
+        descriptor(for: modelID)?.engine == .parakeet
+    }
+
     func lockedLanguage(for modelID: String) -> AppSettings.TranscriptionLanguage? {
         guard let raw = descriptor(for: modelID)?.lockedLanguage else { return nil }
         return AppSettings.TranscriptionLanguage(rawValue: raw)
@@ -70,7 +74,8 @@ final class AIModelManager: ObservableObject {
 
             do {
                 // Check service availability first
-                let (available, statusCode, checkError) = await self.checkModelDownloadServiceAvailability(modelID: modelID)
+                let repo = self.isParakeet(modelID) ? ParakeetTranscriber.huggingFaceRepo : "argmaxinc/whisperkit-coreml"
+                let (available, statusCode, checkError) = await self.checkModelDownloadServiceAvailability(repo: repo)
                 
                 if !available {
                     let errorMsg = "Download service unavailable. Check your internet connection."
@@ -83,21 +88,31 @@ final class AIModelManager: ObservableObject {
                     return
                 }
 
-                // Service available, proceed with download
-                let variantID = self.descriptor(for: modelID)?.whisperKitVariantID ?? modelID
-                _ = try await WhisperKit.download(
-                    variant: variantID,
-                    downloadBase: self.whisperDownloadBaseURL(),
-                    progressCallback: { progress in
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            self.downloadProgressByModelID[modelID] = max(
-                                self.downloadProgressByModelID[modelID] ?? 0,
-                                progress.fractionCompleted
-                            )
-                        }
+                let reportProgress: @Sendable (Double) -> Void = { fraction in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.downloadProgressByModelID[modelID] = max(
+                            self.downloadProgressByModelID[modelID] ?? 0,
+                            fraction
+                        )
                     }
-                )
+                }
+
+                if self.isParakeet(modelID) {
+                    guard let folder = self.parakeetModelFolderURL() else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try await ParakeetTranscriber.download(to: folder, progress: reportProgress)
+                } else {
+                    let variantID = self.descriptor(for: modelID)?.whisperKitVariantID ?? modelID
+                    _ = try await WhisperKit.download(
+                        variant: variantID,
+                        downloadBase: self.whisperDownloadBaseURL(),
+                        progressCallback: { progress in
+                            reportProgress(progress.fractionCompleted)
+                        }
+                    )
+                }
 
                 self.downloadProgressByModelID[modelID] = 1.0
                 self.refreshInstalledTranscriptionModelsFromDisk()
@@ -116,9 +131,9 @@ final class AIModelManager: ObservableObject {
         downloadTasks[modelID] = task
     }
 
-    private func checkModelDownloadServiceAvailability(modelID: String) async -> (available: Bool, statusCode: Int?, error: String?) {
+    private func checkModelDownloadServiceAvailability(repo: String) async -> (available: Bool, statusCode: Int?, error: String?) {
         // Check if HuggingFace model service is reachable via API
-        let apiURL = "https://huggingface.co/api/models/argmaxinc/whisperkit-coreml"
+        let apiURL = "https://huggingface.co/api/models/\(repo)"
         
         guard let url = URL(string: apiURL) else {
             return (false, nil, "Invalid URL")
@@ -237,18 +252,19 @@ final class AIModelManager: ObservableObject {
     }
 
     private func detectedInstalledTranscriptionModelIDs() -> Set<String> {
-        let availableModelIDs = Set(transcriptionModels.map { $0.id })
+        let parakeetIDs = Set(transcriptionModels.filter { $0.engine == .parakeet && localModelFolderURL(for: $0.id) != nil }.map(\.id))
+        let availableModelIDs = Set(transcriptionModels.filter { $0.engine == .whisperKit }.map { $0.id })
         let repoRoots = existingWhisperRepoRoots()
         guard !repoRoots.isEmpty else {
-            return []
+            return parakeetIDs
         }
 
         let candidateFolders = Set(repoRoots.flatMap { discoverModelCandidateFolders(in: $0) })
         guard !candidateFolders.isEmpty else {
-            return []
+            return parakeetIDs
         }
 
-        return Set(availableModelIDs.filter { modelID in
+        return parakeetIDs.union(availableModelIDs.filter { modelID in
             // Folder must match the model name AND contain ALL required model file prefixes
             candidateFolders.contains(where: { folder in
                 folderNameMatchesModel(folder.lastPathComponent, modelID: modelID)
@@ -285,6 +301,13 @@ final class AIModelManager: ObservableObject {
             print("⚠️ Failed to create Whisper download base: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    private func parakeetModelFolderURL() -> URL? {
+        whisperDownloadBaseURL()?
+            .deletingLastPathComponent()
+            .appending(path: "fluidaudio")
+            .appending(path: ParakeetTranscriber.folderName)
     }
 
     private func sandboxWhisperRepoRoot() -> URL? {
@@ -413,6 +436,11 @@ final class AIModelManager: ObservableObject {
 
     /// Returns the path to the already-downloaded local folder for `modelID`, or nil if not found.
     func localModelFolderURL(for modelID: String) -> URL? {
+        if isParakeet(modelID) {
+            guard let folder = parakeetModelFolderURL(), ParakeetTranscriber.modelsExist(at: folder) else { return nil }
+            return folder
+        }
+
         if let sandboxRoot = sandboxWhisperRepoRoot(), fileManager.fileExists(atPath: sandboxRoot.path) {
             let sandboxCandidates = discoverModelCandidateFolders(in: sandboxRoot)
             if let match = sandboxCandidates.first(where: { folder in
@@ -435,6 +463,13 @@ final class AIModelManager: ObservableObject {
     }
 
     private func removeModelFolders(for modelID: String) {
+        if isParakeet(modelID) {
+            if let folder = parakeetModelFolderURL() {
+                try? fileManager.removeItem(at: folder)
+            }
+            return
+        }
+
         for repoRoot in existingWhisperRepoRoots() {
             guard let directoryItems = try? fileManager.contentsOfDirectory(
                 at: repoRoot,
