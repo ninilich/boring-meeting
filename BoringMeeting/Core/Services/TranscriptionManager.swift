@@ -40,6 +40,8 @@ final class TranscriptionManager: ObservableObject {
     private var sleepAssertions: [UUID: NSObjectProtocol] = [:]
     private var cachedWhisperModelID: String?
     private var cachedWhisper: WhisperKit?
+    private var cachedParakeetModelID: String?
+    private var cachedParakeet: ParakeetTranscriber?
     private let modelContainer: ModelContainer
     private let modelManager: AIModelManager
 
@@ -207,33 +209,48 @@ final class TranscriptionManager: ObservableObject {
             }
 
             do {
-                let whisperKit = try await self.whisper(for: modelID)
-                let decodeOptions = DecodingOptions(
-                    verbose: false,
-                    task: .transcribe,
-                    language: selectedLanguage == .auto ? nil : selectedLanguage.rawValue,
-                    detectLanguage: false,
-                    wordTimestamps: false
-                )
-
-                let results = try await whisperKit.transcribe(
-                    audioPath: audioPath,
-                    decodeOptions: decodeOptions,
-                    callback: { progress in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
-                            let current = self.progressByMeetingID[meetingID] ?? 0
-                            let windowBasedProgress = Double(progress.windowId + 1) / Double(estimatedWindows)
-                            self.progressByMeetingID[meetingID] = min(0.99, max(current, windowBasedProgress))
+                let transcript: String
+                if self.modelManager.isParakeet(modelID) {
+                    let segments = try await self.parakeet(for: modelID).transcribe(
+                        path: audioPath,
+                        language: selectedLanguage == .auto ? nil : selectedLanguage.rawValue,
+                        progress: { value in
+                            Task { @MainActor [weak self] in
+                                self?.reportProgress(value, range: 0...0.99, token: token, meetingID: meetingID)
+                            }
                         }
-                        return true
-                    }
-                )
+                    )
+                    transcript = segments.map(\.text).joined(separator: "\n")
+                } else {
+                    let whisperKit = try await self.whisper(for: modelID)
+                    let decodeOptions = DecodingOptions(
+                        verbose: false,
+                        task: .transcribe,
+                        language: selectedLanguage == .auto ? nil : selectedLanguage.rawValue,
+                        detectLanguage: false,
+                        wordTimestamps: false
+                    )
+
+                    let results = try await whisperKit.transcribe(
+                        audioPath: audioPath,
+                        decodeOptions: decodeOptions,
+                        callback: { progress in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.isCurrentRun(token, for: meetingID) else { return }
+                                let current = self.progressByMeetingID[meetingID] ?? 0
+                                let windowBasedProgress = Double(progress.windowId + 1) / Double(estimatedWindows)
+                                self.progressByMeetingID[meetingID] = min(0.99, max(current, windowBasedProgress))
+                            }
+                            return true
+                        }
+                    )
+                    transcript = self.mergeTranscriptionText(results)
+                }
 
                 guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
                 let timing = Self.completionTiming(startDate: startDate, startUptime: startUptime)
                 let transcriptionDuration = timing.duration
-                meeting.transcript = self.mergeTranscriptionText(results)
+                meeting.transcript = transcript
                 meeting.status = .completed
                 meeting.transcriptionError = nil
                 meeting.isTranscribed = true
@@ -458,14 +475,40 @@ final class TranscriptionManager: ObservableObject {
         )
 
         // Keep at most one model in RAM for predictable memory usage.
+        clearCachedWhisper()
         cachedWhisperModelID = modelID
         cachedWhisper = whisper
         return whisper
     }
 
+    private func parakeet(for modelID: String) async throws -> ParakeetTranscriber {
+        if cachedParakeetModelID == modelID, let parakeet = cachedParakeet {
+            return parakeet
+        }
+
+        guard let folderURL = modelManager.localModelFolderURL(for: modelID) else {
+            throw StartError.modelNotInstalled
+        }
+
+        let parakeet = try await ParakeetTranscriber.load(from: folderURL)
+        clearCachedWhisper()
+        cachedParakeetModelID = modelID
+        cachedParakeet = parakeet
+        return parakeet
+    }
+
+    private func reportProgress(_ value: Double, range: ClosedRange<Double>, token: UUID, meetingID: UUID) {
+        guard isCurrentRun(token, for: meetingID) else { return }
+        let current = progressByMeetingID[meetingID] ?? 0
+        let scaled = range.lowerBound + value * (range.upperBound - range.lowerBound)
+        progressByMeetingID[meetingID] = min(range.upperBound, max(current, scaled))
+    }
+
     private func clearCachedWhisper() {
         cachedWhisperModelID = nil
         cachedWhisper = nil
+        cachedParakeetModelID = nil
+        cachedParakeet = nil
     }
 
     private func mergeTranscriptionText(_ results: [TranscriptionResult]) -> String {
@@ -541,6 +584,20 @@ final class TranscriptionManager: ObservableObject {
                     compressionRatio: Double(seg.compressionRatio)
                 )
             }
+        }
+    }
+
+    private func makeSegments(from segments: [ParakeetSegment], source: AudioSource) -> [TranscriptSegment] {
+        segments.map {
+            TranscriptSegment(
+                text: $0.text,
+                startTime: $0.start,
+                endTime: $0.end,
+                source: source,
+                avgLogprob: nil,
+                noSpeechProb: nil,
+                compressionRatio: nil
+            )
         }
     }
 
@@ -646,48 +703,69 @@ final class TranscriptionManager: ObservableObject {
             let appSettings = AppSettings.shared
 
             do {
-                let whisperKit = try await self.whisper(for: modelID)
-                let decodeOptions = DecodingOptions(
-                    verbose: false,
-                    task: .transcribe,
-                    language: selectedLanguage == .auto ? nil : selectedLanguage.rawValue,
-                    detectLanguage: false,
-                    wordTimestamps: false
-                )
+                let language = selectedLanguage == .auto ? nil : selectedLanguage.rawValue
+                let micSegments: [TranscriptSegment]
+                let sysSegments: [TranscriptSegment]
 
-                // Pass 1: microphone (progress 0.0 → 0.5)
-                let micResults = try await whisperKit.transcribe(
-                    audioPath: micPath,
-                    decodeOptions: decodeOptions,
-                    callback: { progress in
+                if self.modelManager.isParakeet(modelID) {
+                    let parakeet = try await self.parakeet(for: modelID)
+                    let micResults = try await parakeet.transcribe(path: micPath, language: language) { value in
                         Task { @MainActor [weak self] in
-                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
-                            let current = self.progressByMeetingID[meetingID] ?? 0
-                            let p = Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
-                            self.progressByMeetingID[meetingID] = min(0.49, max(current, p))
+                            self?.reportProgress(value, range: 0...0.49, token: token, meetingID: meetingID)
                         }
-                        return true
                     }
-                )
-
-                // Pass 2: system audio (progress 0.5 → 1.0)
-                let systemResults = try await whisperKit.transcribe(
-                    audioPath: systemPath,
-                    decodeOptions: decodeOptions,
-                    callback: { progress in
+                    let systemResults = try await parakeet.transcribe(path: systemPath, language: language) { value in
                         Task { @MainActor [weak self] in
-                            guard let self, self.isCurrentRun(token, for: meetingID) else { return }
-                            let current = self.progressByMeetingID[meetingID] ?? 0
-                            let p = 0.5 + Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
-                            self.progressByMeetingID[meetingID] = min(0.99, max(current, p))
+                            self?.reportProgress(value, range: 0.5...0.99, token: token, meetingID: meetingID)
                         }
-                        return true
                     }
-                )
+                    guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
+                    micSegments = self.makeSegments(from: micResults, source: .microphone)
+                    sysSegments = self.makeSegments(from: systemResults, source: .system)
+                } else {
+                    let whisperKit = try await self.whisper(for: modelID)
+                    let decodeOptions = DecodingOptions(
+                        verbose: false,
+                        task: .transcribe,
+                        language: language,
+                        detectLanguage: false,
+                        wordTimestamps: false
+                    )
 
-                guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
-                let micSegments = self.makeSegments(from: micResults, source: .microphone)
-                let sysSegments = self.makeSegments(from: systemResults, source: .system)
+                    // Pass 1: microphone (progress 0.0 → 0.5)
+                    let micResults = try await whisperKit.transcribe(
+                        audioPath: micPath,
+                        decodeOptions: decodeOptions,
+                        callback: { progress in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.isCurrentRun(token, for: meetingID) else { return }
+                                let current = self.progressByMeetingID[meetingID] ?? 0
+                                let p = Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
+                                self.progressByMeetingID[meetingID] = min(0.49, max(current, p))
+                            }
+                            return true
+                        }
+                    )
+
+                    // Pass 2: system audio (progress 0.5 → 1.0)
+                    let systemResults = try await whisperKit.transcribe(
+                        audioPath: systemPath,
+                        decodeOptions: decodeOptions,
+                        callback: { progress in
+                            Task { @MainActor [weak self] in
+                                guard let self, self.isCurrentRun(token, for: meetingID) else { return }
+                                let current = self.progressByMeetingID[meetingID] ?? 0
+                                let p = 0.5 + Double(progress.windowId + 1) / Double(estimatedWindows) * 0.5
+                                self.progressByMeetingID[meetingID] = min(0.99, max(current, p))
+                            }
+                            return true
+                        }
+                    )
+
+                    guard self.shouldApply(token: token, meeting: meeting, meetingID: meetingID) else { return }
+                    micSegments = self.makeSegments(from: micResults, source: .microphone)
+                    sysSegments = self.makeSegments(from: systemResults, source: .system)
+                }
                 let merged = (micSegments + sysSegments).sorted { $0.startTime < $1.startTime }
                 let grouped = self.groupSegments(merged)
 
